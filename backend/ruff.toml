@@ -1,0 +1,17 @@
+# Ruff configuration for the backend. The version is pinned by
+# requirements.dev.lock; CI runs:
+#   ruff check backend/app backend/tests backend/scripts
+target-version = "py312"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "D", "ANN", "RUF"]
+
+[lint.pydocstyle]
+# Google-style docstrings, the project standard (CLAUDE.md).
+convention = "google"
+
+[lint.per-file-ignores]
+# The test bootstrap must set PORTAL_ENV=test before it imports any
+# application module, so the imports sit after a statement on purpose.
+"tests/conftest.py" = ["E402"]

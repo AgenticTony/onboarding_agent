@@ -6,6 +6,11 @@
 .venv/
 node_modules/
 
+# Python byte-code and test state (backend, from WO-02)
+__pycache__/
+*.pyc
+.pytest_cache/
+
 # graphify knowledge graph: local to the main checkout, rebuilt by the orchestrator (ADR-025)
 graphify-out/
 

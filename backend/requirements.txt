@@ -1,0 +1,14 @@
+# Direct production dependencies, as ranges.
+#
+# The two lock files are generated from this file and never typed: see
+# backend/scripts/check_dev_lock.py for how to regenerate them and what
+# the checker enforces. pytest and ruff are development tools and are
+# deliberately absent here; they live only in requirements.dev.lock.
+#
+# httpx2 (not httpx): starlette 1.10's test client is written against
+# httpx2, which carries the same API for our use.
+fastapi>=0.168,<1
+httpx2>=2.18,<3
+pydantic>=2.14,<3
+pydantic-settings>=2.16,<3
+uvicorn>=0.56,<1
