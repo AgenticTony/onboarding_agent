@@ -1034,7 +1034,7 @@ Render runs the API in Frankfurt, Vercel serves the application with its functio
 **Acceptance criteria** (contract tests in `backend/tests/test_wo30.py` (`test_ac_1` …)):
 
 - AC-1 Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `PORTAL_DEBUG` environment migrates freely (one test per case).
-- AC-2 `render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.
+- AC-2 `render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `frontend/vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.
 - AC-3 `ops/verify_deployment.sh` checks a base URL for health, readiness, the baseline security headers on the API and the application, the invitation page's referrer policy and that an admin page redirects to sign-in; it exits non-zero naming the first failed check.
 - AC-4 `ops/provision_storage.py` creates the private documents bucket and fails if it exists with public access; `ops/backup.sh` writes a Postgres dump and prints its path; `docs/DEPLOYMENT.md` lists every environment variable by name with its purpose and where its value lives.
 - AC-5 The image installs only from the production lock, runs as a non-root user and starts one process (migrations, then the API with its drainer thread); CI builds it and runs the deployment script against the container.

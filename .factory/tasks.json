@@ -3530,7 +3530,7 @@
         },
         {
           "id": "AC-2",
-          "text": "`render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.",
+          "text": "`render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `frontend/vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo30.py::test_ac_2"
