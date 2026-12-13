@@ -33,6 +33,8 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-025](#adr-025--the-knowledge-graph-is-local-and-maintained-by-the-orchestrator) | Knowledge graph | decided 2026-12-13 |
 | [ADR-026](#adr-026--application-settings-are-prefixed-and-boot-refuses-an-unknown-one) | Configuration | decided 2026-12-13 |
 | [ADR-027](#adr-027--frontend-tests-run-on-nodes-test-runner-through-tsx) | Frontend test runner | decided 2026-12-13 |
+| [ADR-028](#adr-028--vercel-configuration-lives-in-frontend) | Where `vercel.json` lives | decided 2026-12-14 |
+| [ADR-029](#adr-029--httpx2-is-the-http-client) | HTTP client | decided 2026-12-14 |
 
 ---
 
@@ -294,4 +296,24 @@ One record per decision that shaped the product: what was decided, why, and what
 
 **Because.** Node's own type stripping does not load `.tsx` files and ignores `tsconfig` path aliases, so with the runner alone no test could import a component, and half of the interface orders ask for rendered markup. `tsx` is one development dependency that removes both limits. A full test framework would add four or five dependencies for the same result.
 
-**Consequences.** Tests may import components and aliases. Anything that needs a document object model waits for WO-08, which adds `jsdom`.
+**Consequences.** Tests may import components and aliases. Anything that needs a document object model waits for WO-08, which adds `jsdom`. The type-check runs `next typegen` before `tsc`, because without it Next's types do not exist and less is checked.
+
+### ADR-028 — Vercel configuration lives in `frontend/`
+
+**Status:** decided 2026-12-14 · **Corrects:** the scope of WO-03, WO-27 and WO-30.
+
+**Decision.** `vercel.json` lives in `frontend/`, and the Vercel project's Root Directory is `frontend`.
+
+**Because.** Vercel reads the file from the project's Root Directory, and for this repository that must be `frontend/`, where the Next.js application is. At the repository root the file would pin nothing while the test guarding it stayed green. The WO-03 session found this; it was confirmed against Vercel's documentation on 2026-12-14.
+
+**Consequences.** The region pin and the baseline headers apply only if the project is created with that Root Directory. The WO-03 owner step says so.
+
+### ADR-029 — httpx2 is the HTTP client
+
+**Status:** decided 2026-12-14 · **Corrects:** the dependency list of WO-02.
+
+**Decision.** The backend's HTTP client is `httpx2` (BSD-3-Clause), not `httpx`.
+
+**Because.** FastAPI 0.168 depends on Starlette 1.10, whose test client is written against `httpx2` and deprecates `httpx`. The WO-02 session hit the deprecation and read it in the installed source. Choosing `httpx2` now avoids a migration when the fallback is removed.
+
+**Consequences.** Every later order that makes an HTTP call uses `httpx2`.

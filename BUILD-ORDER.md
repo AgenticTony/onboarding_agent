@@ -185,9 +185,9 @@ A deployable backend with one route, before any business logic: app factory, typ
 - AC-5 The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `PORTAL_ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.
 - AC-6 Logging is configured once at boot as JSON to stdout with a request id on every line; in tests logging goes to a capture handler.
 
-**Scope:** `backend/app/main.py`, `backend/app/core/config.py`, `backend/app/core/logging.py`, `backend/app/api/*.py`, `backend/tests/**`, `backend/scripts/**`, `backend/ruff.toml`, `backend/requirements*`, `backend/Dockerfile`, `backend/.dockerignore`, `.github/workflows/ci.yml`, `.gitignore`, `.dockerignore`, `README.md`, `.factory/baselines.json`
+**Scope:** `backend/app/main.py`, `backend/app/core/config.py`, `backend/app/core/logging.py`, `backend/app/api/*.py`, `backend/tests/**`, `backend/scripts/**`, `backend/ruff.toml`, `backend/requirements*`, `backend/Dockerfile`, `backend/.dockerignore`, `.github/workflows/ci.yml`, `.gitignore`, `.dockerignore`, `README.md`, `.factory/baselines.json`, `backend/app/__init__.py`, `backend/app/api/__init__.py`, `backend/app/core/__init__.py`
 
-**Dependencies added:** `pypi:fastapi`, `pypi:uvicorn`, `pypi:pydantic`, `pypi:pydantic-settings`, `pypi:httpx`, `pypi:pytest`, `pypi:ruff`
+**Dependencies added:** `pypi:fastapi`, `pypi:uvicorn`, `pypi:pydantic`, `pypi:pydantic-settings`, `pypi:httpx2`, `pypi:pytest`, `pypi:ruff`
 
 **Out of scope:**
 
@@ -210,12 +210,12 @@ The Next.js shell every later screen is built on: TypeScript strict, Tailwind wi
 **Acceptance criteria** (command checks run from the repository root):
 
 - AC-1 A Next.js App Router application with TypeScript strict mode and Tailwind CSS renders a placeholder home page; `npm run build` succeeds with no network access beyond the npm registry (fonts are self-hosted or system stacks, never `next/font/google`). *(check: `cd frontend && PORTAL_API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build`)*
-- AC-2 Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour). *(check: `cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --import tsx --test tests/wo03_shell.test.ts`)*
-- AC-3 `vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing. *(check: `cd frontend && node --import tsx --test tests/wo03_vercel.test.ts`)*
-- AC-4 All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason). *(check: `cd frontend && node --import tsx --test tests/wo03_i18n.test.ts`)*
-- AC-5 The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`. *(check: `cd frontend && npm test && test -f .github/workflows/frontend.yml`)*
+- AC-2 Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition, and that no primitive, component or page names a raw colour). *(check: `cd frontend && npm run typecheck && npm run lint && node --import tsx --test tests/wo03_shell.test.ts`)*
+- AC-3 `frontend/vercel.json`, in the Vercel project's root directory, pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing. *(check: `cd frontend && node --import tsx --test tests/wo03_vercel.test.ts`)*
+- AC-4 All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test parses the syntax tree of every file under `src/` outside the dictionaries and fails on hard-coded copy in JSX text, in attributes and in string literals (an opt-out comment must state a reason). *(check: `cd frontend && node --import tsx --test tests/wo03_i18n.test.ts`)*
+- AC-5 The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`, which runs both `.test.ts` and `.test.tsx` files and fails when it finds none. The type-check is `npm run typecheck`: `next typegen`, then `tsc`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`. *(check: `cd frontend && npm test && test -f .github/workflows/frontend.yml`)*
 
-**Scope:** `frontend/src/app/layout.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/ui/**`, `frontend/src/i18n/**`, `frontend/src/lib/utils/**`, `frontend/src/public/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/tsconfig.json`, `frontend/eslint.config.mjs`, `frontend/postcss.config.mjs`, `frontend/next-env.d.ts`, `frontend/.env.example`, `frontend/.gitignore`, `frontend/README.md`, `.github/workflows/frontend.yml`, `vercel.json`
+**Scope:** `frontend/src/app/layout.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/ui/**`, `frontend/src/i18n/**`, `frontend/src/lib/utils/**`, `frontend/src/public/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/tsconfig.json`, `frontend/eslint.config.mjs`, `frontend/postcss.config.mjs`, `frontend/.env.example`, `frontend/.gitignore`, `frontend/README.md`, `.github/workflows/frontend.yml`, `frontend/vercel.json`
 
 **Dependencies added:** `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`, `npm:tsx`
 
@@ -227,7 +227,7 @@ The Next.js shell every later screen is built on: TypeScript strict, Tailwind wi
 
 Owner steps (not buildable by a session):
 
-1. Create the Vercel project from the GitHub repository, confirm the function region reads Frankfurt in the project settings as well as in `vercel.json`, and check that the first preview deployment builds.
+1. Create the Vercel project from the GitHub repository with `frontend` as its Root Directory (the project root, where `vercel.json` is read), confirm the function region reads Frankfurt in the project settings as well as in `frontend/vercel.json`, add `PORTAL_API_BASE_URL` to the project's environment variables, and check that the first preview deployment builds.
 
 ### WO-04 — Database core, tenancy and row-level security
 
@@ -957,7 +957,7 @@ The controls the PRD asks for that no single feature owns: headers, request forg
 - AC-6 CI runs `pip-audit` against the production lock and `npm audit` against the frontend lock and fails on a high or critical finding that is not listed with an expiry in the allowlist file; the lock-split check runs on every change.
 - AC-7 `docs/SECURITY.md` records the threat model (assets, trust boundaries, the top risks and the control for each), an OWASP ASVS level 1 mapping with the test that proves each control, and the list of what is not covered.
 
-**Scope:** `backend/app/core/security.py`, `backend/app/core/ratelimit.py`, `backend/app/core/logging.py`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/api/**`, `backend/app/auth/**`, `backend/Dockerfile`, `backend/tests/**`, `frontend/src/proxy.ts`, `frontend/src/app/api/**`, `frontend/next.config.ts`, `vercel.json`, `frontend/tests/**`, `.github/workflows/ci.yml`, `docs/SECURITY.md`
+**Scope:** `backend/app/core/security.py`, `backend/app/core/ratelimit.py`, `backend/app/core/logging.py`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/api/**`, `backend/app/auth/**`, `backend/Dockerfile`, `backend/tests/**`, `frontend/src/proxy.ts`, `frontend/src/app/api/**`, `frontend/next.config.ts`, `frontend/vercel.json`, `frontend/tests/**`, `.github/workflows/ci.yml`, `docs/SECURITY.md`
 
 **Slices** (one session builds one):
 
@@ -1039,7 +1039,7 @@ Render runs the API in Frankfurt, Vercel serves the application with its functio
 - AC-4 `ops/provision_storage.py` creates the private documents bucket and fails if it exists with public access; `ops/backup.sh` writes a Postgres dump and prints its path; `docs/DEPLOYMENT.md` lists every environment variable by name with its purpose and where its value lives.
 - AC-5 The image installs only from the production lock, runs as a non-root user and starts one process (migrations, then the API with its drainer thread); CI builds it and runs the deployment script against the container.
 
-**Scope:** `backend/Dockerfile`, `backend/app/core/boot.py`, `backend/app/core/config.py`, `render.yaml`, `vercel.json`, `ops/**`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `backend/scripts/**`, `backend/tests/**`
+**Scope:** `backend/Dockerfile`, `backend/app/core/boot.py`, `backend/app/core/config.py`, `render.yaml`, `frontend/vercel.json`, `ops/**`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `backend/scripts/**`, `backend/tests/**`
 
 **Out of scope:**
 
@@ -1500,7 +1500,7 @@ The packages each order may add, by manifest. Names are the normalised registry 
 
 | # | Adds |
 |---|---|
-| WO-02 | `pypi:fastapi`, `pypi:uvicorn`, `pypi:pydantic`, `pypi:pydantic-settings`, `pypi:httpx`, `pypi:pytest`, `pypi:ruff` |
+| WO-02 | `pypi:fastapi`, `pypi:uvicorn`, `pypi:pydantic`, `pypi:pydantic-settings`, `pypi:httpx2`, `pypi:pytest`, `pypi:ruff` |
 | WO-03 | `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`, `npm:tsx` |
 | WO-04 | `pypi:sqlalchemy`, `pypi:alembic`, `pypi:psycopg`, `pypi:psycopg-binary` |
 | WO-05 | `pypi:pyjwt`, `pypi:cryptography` |

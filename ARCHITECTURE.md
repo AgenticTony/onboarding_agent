@@ -260,7 +260,8 @@ Job kinds: `extract.turn`, `scan.document`, `extract.document`, `ground.document
 The browser talks to one origin. A catch-all route handler forwards same-origin `/api/*` calls to the FastAPI service with the session the server holds, against a path and method allowlist; response bodies stream through unchanged, so the interview's server-sent events pass the same way. The API therefore needs no cross-origin configuration and page scripts can never read a token.
 
 - **Session.** PKCE flow: refresh token in an http-only same-site cookie, access token in server memory, refreshed through a server route. Shells gate on the server.
-- **Region.** Vercel runs functions in `iad1` (Washington, D.C., USA) by default **checked**; `vercel.json` pins them to `fra1` and a test fails if that changes. Hobby-plan functions may run at most 300 seconds **checked**.
+- **Region.** Vercel runs functions in `iad1` (Washington, D.C., USA) by default **checked**; `frontend/vercel.json` pins them to `fra1` and a test fails if that changes. The file sits in `frontend/` because that is the Vercel project's Root Directory (ADR-028). Hobby-plan functions may run at most 300 seconds **checked**.
+- **Type-check.** `npm run typecheck` runs `next typegen` and then `tsc`. Next's route types and `next-env.d.ts` exist only after typegen or a build (**checked** against its documentation on 2026-12-14), so a bare `tsc` before any build checks less than it appears to.
 - **Stream.** A turn is a `POST` that returns `text/event-stream`; the parser is pure and tested on split and coalesced chunks.
 - **Copy.** Every string goes through one typed i18n module; a test fails on hard-coded English.
 - **Markdown.** Rendered as sanitised React; raw HTML is shown as text.

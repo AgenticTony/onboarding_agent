@@ -30,7 +30,8 @@ commands:
     && backend/.venv/bin/pip install -q -r backend/requirements.dev.lock
     && cd frontend && npm ci --no-audit --no-fund
   lint: backend/.venv/bin/ruff check backend/app backend/tests backend/scripts && cd frontend && npm run lint
-  typecheck: cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+  # `next typegen` first: Next's route types and next-env.d.ts exist only after it or a build.
+  typecheck: cd frontend && npm run typecheck
   # ONE runner invocation, the SQLite leg: it proves application logic. The same suite on
   # Postgres runs in CI (a service container) and proves tenant isolation; that leg fails if
   # any test is skipped. Row-level security does not exist on SQLite, so the RLS trap tests are
@@ -97,7 +98,7 @@ paths:
       - "voice/**/requirements.txt"
     deploy:
       - "render.yaml"
-      - "vercel.json"
+      - "frontend/vercel.json"
       - "backend/Dockerfile*"
       - "ops/**"
       - ".github/workflows/**"
