@@ -24,7 +24,7 @@ A work order names the sections of `ARCHITECTURE.md` it depends on. Read those s
 
 ## Build protocol (binding)
 
-1. **One session builds one work order, or one slice of one.** Not a sprint, not "while I'm here". Its prerequisites are merged or you stop.
+1. **One session builds one work order, or one slice of one.** Not a sprint, not "while I'm here". Its prerequisites are merged or you stop. Read your brief first: `~/Developer/Onboarding_agent/docs/briefs/woNN-brief.md` in the main checkout, by that absolute path. It is not committed, so never copy it into the worktree.
 2. **Stay in your own worktree.** Your brief names the directory and the branch. Never work in the main checkout `~/Developer/Onboarding_agent`, never open another session's worktree, never merge.
 3. **Read the official documentation first.** Before any code, read everything on the order's **Read first** line, from the source: the vendor's own documentation through Context7 or a documentation fetch. Never from memory, and never from a blog. If the documentation contradicts `ARCHITECTURE.md` or the order, stop and tell the orchestrator instead of quietly following either.
 4. **Contract tests first.** Create the tests at the exact paths the order's criteria name and run them. They must fail for the reason the criterion describes. A test that has never been seen red is not evidence.
@@ -32,7 +32,7 @@ A work order names the sections of `ARCHITECTURE.md` it depends on. Read those s
 6. **Run everything before you claim anything.** Lint, type-check, the suite on SQLite and on Postgres, the frontend tests. Run each criterion's check and keep the output.
 7. **Rebase before you hand back.** `git fetch origin`, then rebase onto `origin/main` if it moved. Resolve conflicts, then look for the two a rebase can hide: more than one Alembic head (create a merge revision; never re-parent a migration by hand) and a lock file that no longer matches its requirements file (only one session in a wave changes a manifest, so this means something is wrong: stop and ask). Re-run everything afterwards.
 8. **Re-read your own diff as a hostile reviewer.** For each changed line, trace it to the behaviour a user or another component observes. Sweep every surface of a decision: code, tests, interface copy, documents.
-9. **Open the pull request** from `wo/NN-short-name` into `main`. Its body carries one line of evidence per criterion, a **Documentation read** section listing the pages consulted, and a **Not verified** section.
+9. **Open the pull request** from `wo/NN-short-name` into `main`. Its title and body carry one line of evidence per criterion, a **Documentation read** section listing the pages consulted, and a **Not verified** section. They name no AI tool: no "assisted by", no "generated with", no co-author line.
 10. **Hand back by message.** Send the orchestrator session (`AI Client Discovery Portal stack`) the pull request link, the branch, the worktree, any deviation from the order, and what was not verified. Expect findings. Fix them on the same branch, re-run everything and report again. The order is finished when the owner merges.
 11. **Clean up after the merge.** Remove your worktree and delete the branch.
 
@@ -71,7 +71,7 @@ The orchestrator reviews to this bar and sends work back that does not meet it:
 - **Frontend.** TypeScript strict. Every string through the i18n module. Markdown rendered as sanitised React. No token in the browser. Every state-changing call passes the origin and forgery checks.
 - **Tests ship with the change.** Both legs. No network, no paid API, no real credentials; the opt-in live tests stay behind their environment flags. Fixtures are invented.
 - **Model calls.** One purpose from the registry per call, structured output, validated on the server before anything is stored. A prompt change updates the manifest through its script and is judged by the evaluation, not by feel.
-- **Commits.** Conventional Commits (`feat`, `fix`, `chore`, `docs`, `test`, `refactor`). Branch `wo/NN-short-name`. Never add a `Co-Authored-By` trailer or any other attribution to a commit.
+- **Git.** Never commit to `main`. One branch and one pull request per order: branch `wo/NN-short-name`, Conventional Commits (`feat`, `fix`, `chore`, `docs`, `test`, `refactor`) with the order id in the subject, for example `feat: backend walking skeleton (WO-02)`. **Never add a `Co-Authored-By` trailer or any AI attribution, to a commit or to a pull request.** The author and the committer of every commit must be the owner, never an AI tool's name or its noreply address: check `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` before the first commit, and if either is wrong, set `user.name` and `user.email` in the worktree before committing anything.
 - **Dependencies.** Read the licence before adding a package. Nothing copyleft in a commercial product (ADR-008). Nothing that sends client data to a third party.
 
 ## Invariants (never break these)

@@ -8,3 +8,6 @@ node_modules/
 
 # graphify knowledge graph: local to the main checkout, rebuilt by the orchestrator (ADR-025)
 graphify-out/
+
+# Session briefs written by the orchestrator into the main checkout; never committed
+docs/briefs/
