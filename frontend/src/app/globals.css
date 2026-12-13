@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens — the only place a colour, radius or type-scale value is
+ * spelled out. Names say what each token is for, not what it looks like;
+ * a theme is a swap of the :root variables.
+ *
+ * One light theme (WO-03). The @theme inline block is the Tailwind v4
+ * bridge: it maps the tokens onto theme variables, which generates the
+ * utilities the primitives use (bg-surface, text-ink, border-line, …)
+ * while the utilities keep referencing var(--…), so a later theme can
+ * override the tokens at runtime.
+ */
+:root {
+  /* Surfaces */
+  --surface: oklch(0.985 0.002 247.839); /* page background */
+  --surface-raised: oklch(1 0 0); /* cards, inputs */
+  --surface-muted: oklch(0.968 0.007 247.896); /* secondary fills */
+
+  /* Ink */
+  --ink: oklch(0.208 0.042 265.755); /* primary text */
+  --ink-muted: oklch(0.554 0.046 257.417); /* secondary text */
+  --ink-inverted: oklch(0.985 0 0); /* text on accent and danger */
+
+  /* Lines */
+  --line: oklch(0.922 0.004 286.32); /* borders */
+
+  /* Accent */
+  --accent: oklch(0.546 0.245 262.881); /* primary action */
+  --ring: oklch(0.546 0.245 262.881); /* focus ring */
+
+  /* Status */
+  --success: oklch(0.627 0.194 149.214);
+  --warning: oklch(0.666 0.179 58.318);
+  --danger: oklch(0.577 0.245 27.325);
+}
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-muted: var(--surface-muted);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-inverted: var(--ink-inverted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+}
+
+@theme {
+  /* Type scale (body sizes stay Tailwind defaults) */
+  --text-display: 2.25rem;
+  --text-display--line-height: 2.5rem;
+  --text-display--font-weight: 700;
+  --text-heading: 1.125rem;
+  --text-heading--line-height: 1.75rem;
+  --text-heading--font-weight: 600;
+
+  /* Radius */
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
+
+  /* System font stack — no hosted font in this order */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, "Noto Sans", sans-serif;
+}
+
+body {
+  background: var(--surface);
+  color: var(--ink);
+}
