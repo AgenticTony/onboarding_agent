@@ -1,0 +1,174 @@
+# Project adapter for the Software Factory. DRAFT for owner approval (2026-12-13).
+# Destination: Onboarding_agent/.factory/project.yaml (this file).
+# Validates against the factory's project.schema.json (checked 2026-12-13 with the factory's
+# own loader, contract epoch 5). Until WO-47 runs, only the validators and
+# scripts/check_queue_sync.py read it; the build is interactive (BUILD-ORDER.md, "How this
+# build order is executed").
+#
+# Every command below is the one WO-02 and WO-03 create. They must pass unattended on a clean
+# clone before any factory run (WO-47 step 2).
+
+name: onboarding-agent
+
+repo:
+  path: ~/Developer/Onboarding_agent
+  default_branch: main
+  # The repository is `AgenticTony/onboarding_agent` (public). The project `name` above is a
+  # local slug for the factory's own paths; it takes hyphens only, so it stays
+  # `onboarding-agent`.
+  remote: https://github.com/AgenticTony/onboarding_agent.git
+  merge_method: squash
+  # WO-00: the repository is public, so branch protection is available and must be turned on
+  # (pull requests required, no force-push, CI required once it exists). Do not add
+  # `branch_protection: unavailable` here: that declaration is only for a repository whose
+  # GitHub plan cannot protect branches, never for one that could.
+
+commands:
+  # Python 3.12 is the project's version (CI and the Docker image use the same).
+  setup: >-
+    python3.12 -m venv backend/.venv
+    && backend/.venv/bin/pip install -q -r backend/requirements.dev.lock
+    && cd frontend && npm ci --no-audit --no-fund
+  lint: backend/.venv/bin/ruff check backend/app backend/tests backend/scripts && cd frontend && npm run lint
+  typecheck: cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+  # ONE runner invocation, the SQLite leg: it proves application logic. The same suite on
+  # Postgres runs in CI (a service container) and proves tenant isolation; that leg fails if
+  # any test is skipped. Row-level security does not exist on SQLite, so the RLS trap tests are
+  # Postgres-only by design (ARCHITECTURE.md, "Testing strategy").
+  test: cd backend && PYTHONPATH=. .venv/bin/python -m pytest tests/ -q
+  # {ref} arrives shell-quoted. The backend/ prefix is stripped because pytest runs from
+  # backend/ (no pytest configuration file, so rootdir is backend/).
+  test_ref: cd backend && r={ref} && PYTHONPATH=. .venv/bin/python -m pytest -q "${r#backend/}"
+  extra:
+    frontend_unit: cd frontend && node --test "tests/**/*.test.ts"
+    lock_split: python3 backend/scripts/check_dev_lock.py
+    queue_sync: python3 scripts/check_queue_sync.py
+
+paths:
+  risk:
+    # What each flag protects in THIS repository is explained in BUILD-ORDER.md, Appendix C.
+    # Globs here over-match on purpose (fnmatch semantics).
+    auth:
+      - "backend/app/auth/**"
+      - "backend/app/core/security.py"
+      - "backend/app/api/v1/*invit*"
+      - "backend/app/invitations/**"
+      - "backend/app/voice/**"
+      - "frontend/src/lib/supabase/**"
+      - "frontend/src/lib/auth/**"
+      - "frontend/src/proxy.ts"
+      - "frontend/src/app/auth/**"
+      - "frontend/src/app/api/**"
+    rls:
+      - "backend/app/core/rls/**"
+      - "backend/app/core/database.py"
+    migration:
+      - "backend/alembic/**"
+    privacy:
+      - "backend/app/audit/**"
+      - "backend/app/retention/**"
+      - "backend/app/core/logging.py"
+      - "backend/app/llm/**"
+      - "backend/app/documents/**"
+      - "backend/app/interview/**"
+      - "backend/app/handover/**"
+      - "backend/app/integrations/supabase_admin.py"
+      - "legal/**"
+      - "frontend/src/components/privacy/**"
+    safety:
+      - "backend/app/discovery/statuses.py"
+      - "backend/app/discovery/coverage.py"
+      - "backend/app/discovery/validation/**"
+      - "backend/app/discovery/findings/**"
+      - "backend/app/discovery/complexity.py"
+      - "backend/app/prd/lint*.py"
+      - "backend/app/approvals/**"
+      - "backend/app/architecture/lint*.py"
+    external_service:
+      - "backend/app/llm/**"
+      - "backend/app/integrations/**"
+      - "backend/app/documents/scanning/**"
+      - "backend/app/observability/**"
+      - "voice/**"
+      - "frontend/src/lib/livekit/**"
+    new_dependency:
+      - "backend/requirements.txt"
+      - "frontend/package.json"
+      - "voice/**/requirements.txt"
+    deploy:
+      - "render.yaml"
+      - "vercel.json"
+      - "backend/Dockerfile*"
+      - "ops/**"
+      - ".github/workflows/**"
+    cross_repo:
+      - "docs/FACTORY-INTEGRATION.md"
+  # `.factory/**`, the test-runner configuration files (conftest.py, pytest.ini, ...) and the
+  # registry-redirecting config files are protected by the factory itself; a profile can only
+  # widen that set.
+  protected:
+    - ".github/workflows/**"
+    - "CLAUDE.md"
+    - "backend/tests/test_llm_prompt_pins.py"
+    - "backend/scripts/check_*.py"
+    - "scripts/check_*.py"
+  # What `setup` installs. The gates keep these between the red and green runs.
+  setup_outputs:
+    - backend/.venv
+    - frontend/node_modules
+
+dependency_manifests:
+  - backend/requirements.txt
+  - backend/requirements.lock
+  - backend/requirements.dev.lock
+  - frontend/package.json
+  - frontend/package-lock.json
+  - voice/spike/requirements.txt
+  - voice/agent/requirements.txt
+  - voice/agent/requirements.lock
+
+baselines: .factory/baselines.json
+
+deploy:
+  # The none-form, until WO-30 ships: nothing is deployed, so a merged order is done at merge.
+  mechanism: none (pre-deployment; Render for the API and Vercel for the application arrive with WO-30)
+  auto_on_merge: false
+  notes: >-
+    Merging does not ship until WO-30. After it the owner switches this block to the live shape
+    (a mechanism naming Render and Vercel, auto_on_merge true, and a `health` live check that
+    runs ops/verify_deployment.sh) and approves the profile again.
+
+live_checks: {}
+
+docs_allowlist:
+  - fastapi.tiangolo.com
+  - docs.sqlalchemy.org
+  - alembic.sqlalchemy.org
+  - docs.pydantic.dev
+  - supabase.com
+  - nextjs.org
+  - react.dev
+  - tailwindcss.com
+  - ui.shadcn.com
+  - platform.claude.com
+  - pypdf.readthedocs.io
+  - playwright.dev
+  - render.com
+  - vercel.com
+  - resend.com
+  - docs.livekit.io
+
+network_allowlist:
+  - pypi.org
+  - files.pythonhosted.org
+  - registry.npmjs.org
+
+sandbox:
+  # FastAPI's TestClient runs in-process, so the gates bind no port. The session seats never get
+  # local binding whatever this says.
+  allow_local_binding: false
+
+standards:
+  - CLAUDE.md
+
+cross_repo: []

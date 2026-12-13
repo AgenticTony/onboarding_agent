@@ -2,11 +2,13 @@
 
 ## AI Client Discovery Portal
 
-**Document version:** 1.0  
-**Status:** Draft – awaiting product owner approval  
+**Document version:** 1.1  
+**Status:** Draft – decisions of 2026-12-13 recorded; awaiting product owner approval  
 **Product type:** Multi-client SaaS web application  
 **Primary purpose:** AI-powered client discovery and project requirements gathering  
-**Initial owner:** Product Owner / Factory Operator
+**Initial owner:** Product Owner / Factory Operator  
+**Milestones:** M1 text-first discovery to approved handover · M2 voice · M3 architecture recommendation and factory integration  
+**Companion documents:** `ARCHITECTURE.md` (how) · `BUILD-ORDER.md` (when) · `DECISIONS.md` (why)
 
 ---
 
@@ -14,11 +16,11 @@
 
 ## 1.1 Vision
 
-Build a reusable AI-powered client onboarding portal that allows businesses and individuals to explain their software project requirements through a natural conversation with an AI voice agent.
+Build a reusable AI-powered client onboarding portal that allows businesses and individuals to explain their software project requirements through a natural conversation with an AI interview agent, by text or by voice.
 
 Rather than completing lengthy technical questionnaires, clients are guided through an intelligent discovery interview that adapts to their answers, asks relevant follow-up questions and identifies missing or contradictory information.
 
-Clients can also communicate through text, upload supporting documents and return to an unfinished interview at a later time.
+In M1 the interview is held by text; voice arrives in M2 on the same requirements engine. Clients can also upload supporting documents and return to an unfinished interview at a later time.
 
 The system analyses the information collected and generates structured project documentation, including a Project Requirements Document (PRD) and a proposed Technical Architecture Document.
 
@@ -73,6 +75,8 @@ Requirements:
 
 - Unique invitation per client/project.
 - Secure access.
+- Each invitation bound to one email address; the client proves control of that mailbox before any project content is shown.
+- A client able to reach only the projects they were invited to.
 - Configurable invitation expiry.
 - Ability to revoke access.
 - No public access to another client's project.
@@ -85,8 +89,8 @@ The onboarding page should contain:
 - Welcome message.
 - Explanation of the discovery process.
 - Estimated interview duration, where possible.
-- Voice conversation interface.
-- Text conversation alternative.
+- Voice conversation interface (M2).
+- Text conversation interface.
 - Document and image upload functionality.
 - Progress indicator.
 - Save and resume functionality.
@@ -98,6 +102,8 @@ The interface should work on desktop, tablet and mobile.
 ## 2.3 AI voice discovery agent
 
 This is the central feature of the product.
+
+> **Milestone note.** M1 delivers this agent's behaviour over text. The conversation behaviour below applies to both channels; the voice controls and the real-time integration ship in M2.
 
 The AI agent must conduct a natural, conversational interview rather than simply reading a fixed questionnaire.
 
@@ -158,9 +164,11 @@ The client must be informed if audio is recorded or retained, and must be able t
 
 ## 2.4 Text conversation alternative
 
-Clients who prefer not to use voice must be able to complete the same discovery process through text.
+Clients who prefer not to use voice must be able to complete the same discovery process through text. In M1 text is the only channel; from M2 clients can switch between voice and text at any point.
 
 The same requirements framework and AI reasoning should apply to both interaction methods.
+
+The interview is held in the project's language. M1 supports English and Swedish, including Swedish sentences that contain English technical terms.
 
 The client should be able to switch between voice and text without losing previous answers or conversation context.
 
@@ -408,6 +416,8 @@ The generated document should include:
 
 The PRD must clearly distinguish confirmed information from assumptions and proposals.
 
+The structured requirement record is the source of truth. The PRD is generated from it, and edits are made to the record and regenerate the document; nobody edits the generated text directly. Every generated document is an immutable version with a content hash, and an approval binds to that hash (section 7.3).
+
 The internal user must be able to edit and approve the document.
 
 The client should be able to review the relevant project definition and request corrections.
@@ -415,6 +425,8 @@ The client should be able to review the relevant project definition and request 
 ---
 
 # 6. Technical architecture recommendation
+
+> **Milestone note.** This section ships in M3. In M1 the handover package carries no architecture document and the approvals cover the PRD alone.
 
 Once requirements are sufficiently complete, the system should produce a proposed technical architecture.
 
@@ -503,6 +515,8 @@ Changes to approved requirements must create a new version and trigger review of
 
 ## 7.4 Factory handover
 
+> **Milestone note.** M1 exports this package in the format the Software Factory consumes. Submission and status synchronisation (section 9) ship in M3, against an intake contract the factory has yet to define.
+
 Following the required approvals, the system should generate a structured project handover package.
 
 This package should contain:
@@ -550,6 +564,8 @@ Projects belonging to different clients must remain logically and securely isola
 
 The portal should initially operate as a separate application with a controlled integration boundary to the existing Software Factory.
 
+> **Milestone note.** M3. Nothing in M1 or M2 writes to a factory repository or calls a factory endpoint.
+
 The portal must not directly bypass factory approval, validation or execution controls.
 
 Integration requirements:
@@ -579,6 +595,7 @@ Minimum requirements:
 
 - Secure authentication for internal users.
 - Secure client invitation access.
+- Client identity for invitations and approvals bound to a verified email address.
 - Strong client/project data isolation.
 - Role-based access control.
 - Encryption in transit.
@@ -611,7 +628,7 @@ A dedicated security review must be completed before production deployment.
 ## Performance
 
 - Responsive client interface.
-- Low-latency voice interaction.
+- Low-latency voice interaction (M2; its budget is set after the voice spike).
 - Graceful handling of slow AI responses.
 - No loss of conversation state during temporary connection interruptions.
 
@@ -649,34 +666,50 @@ A dedicated security review must be completed before production deployment.
 
 ---
 
-# 12. Initial MVP scope
+# 12. Milestones and scope
 
-The first release should deliver the complete discovery-to-approved-handover journey.
+The single release described in version 1.0 is split into three milestones. Each ends with its own release gate, and nothing from a later milestone is needed for an earlier one to be useful.
 
-### Included in MVP
+**Foundations** are the work orders every milestone stands on: two deployable skeletons, the database with tenant isolation, sign-in, the invitation and the browser shell. They deliver no feature on their own.
+
+## 12.1 M1 — Text-first discovery to approved handover
+
+Included in M1:
 
 - Internal project creation.
-- Secure client invitation.
+- Secure client invitation bound to an email address.
 - Client onboarding portal.
-- Conversational voice AI.
-- Text conversation alternative.
+- Text conversation with the AI discovery agent, in English and in Swedish.
 - Adaptive follow-up questions.
 - Structured discovery framework.
-- Document and image uploads.
+- Document and image uploads, scanned and extracted.
 - Save and resume sessions.
-- Requirements extraction.
+- Requirements extraction with evidence.
 - Missing information and contradiction detection.
+- Complexity assessment.
 - PRD generation.
-- Architecture proposal generation.
 - Internal review and editing.
 - Client review and approval.
 - Versioned approval records.
 - Exportable handover package.
-- Initial Software Factory integration.
 - Basic administrative dashboard.
-- Essential security and audit functionality.
+- Security, audit, retention and observability baseline.
 
-### Excluded from MVP
+Deferred from M1, not dropped:
+
+- Conversational voice AI (M2).
+- Architecture proposal generation (M3).
+- Submission to the Software Factory and status synchronisation (M3); M1 exports the package.
+
+## 12.2 M2 — Voice
+
+The same discovery interview by voice: the voice controls of section 2.3, switching between voice and text without losing context, and voice-specific consent, retention and evaluation.
+
+## 12.3 M3 — Architecture recommendation and factory integration
+
+The architecture recommendation of section 6 with its review and approval, and the factory integration of section 9.
+
+## 12.4 Excluded from all three milestones
 
 - Public self-service customer registration.
 - Subscription billing.
@@ -690,21 +723,22 @@ The first release should deliver the complete discovery-to-approved-handover jou
 - Autonomous approval of technical architecture.
 - Fully automated legal or regulatory compliance assessments.
 
-These may be considered in later releases.
+These may be considered after M3.
 
 ---
 
 # 13. Acceptance criteria
 
-The MVP will be considered functionally complete when the following conditions are met.
+Each milestone is functionally complete when the criteria tagged with it are met. Untagged criteria apply to every milestone.
 
 ### Client onboarding
 
-- An internal user can create a project and issue a secure invitation.
+- An internal user can create a project and issue a secure invitation bound to an email address.
 - A client can access only their authorised project.
 - The onboarding interface works on desktop and mobile.
-- The client can complete discovery through voice or text.
-- The client can switch between voice and text without losing context.
+- The client can complete discovery through text. (M1)
+- The client can complete discovery through voice. (M2)
+- The client can switch between voice and text without losing context. (M2)
 - The client can pause and resume an interview.
 - Uploaded documents are correctly associated with the project.
 
@@ -717,11 +751,12 @@ The MVP will be considered functionally complete when the following conditions a
 - It does not silently invent client requirements.
 - It records unresolved questions.
 - It can produce a structured discovery summary.
+- The voice interview produces the same requirement outcomes as text for the same words. (M2)
 
 ### Documentation
 
-- A structured PRD is generated.
-- An architecture proposal is generated.
+- A structured PRD is generated. (M1)
+- An architecture proposal is generated. (M3)
 - Requirements can be traced to their supporting answers or documents.
 - Assumptions are clearly identified.
 - Internal users can edit and approve documents.
@@ -730,11 +765,11 @@ The MVP will be considered functionally complete when the following conditions a
 
 ### Factory integration
 
-- The approved handover package passes schema validation.
-- The factory can receive the package.
-- Requirements can be mapped to the factory's project structure.
+- The approved handover package passes schema validation. (M1: it validates against its published schema on export)
+- The factory can receive the package. (M3)
+- Requirements can be mapped to the factory's project structure. (M3)
 - Development work orders are not authorised without required approval.
-- Duplicate or invalid submissions are rejected safely.
+- Duplicate or invalid submissions are rejected safely. (M3)
 
 ### Security
 
@@ -748,9 +783,9 @@ The MVP will be considered functionally complete when the following conditions a
 ### Production verification
 
 - Automated tests cover the principal user journeys.
-- Voice interaction is tested under realistic conditions.
+- Voice interaction is tested under realistic conditions. (M2)
 - Upload failures and interrupted sessions are tested.
-- Integration failures are handled safely.
+- Integration failures are handled safely. (M3)
 - Security testing has been completed.
 - The deployed application has been independently verified.
 
@@ -775,11 +810,13 @@ Initial targets to validate during testing:
 
 These are proposed targets, not proven performance figures. They should be reviewed after the first real client trials.
 
+Three acceptance criteria in section 13 are not measurable as written: a natural conversation, relevant follow-up questions and no unnecessary repetition. They are measured on scripted interviews as duplicate-question rate, contradiction recall and invented-requirement rate, under the operational definitions in `docs/METRICS.md`. Voice latency and cost per interview get their budgets after the voice spike.
+
 ---
 
 # 15. Risks and considerations
 
-**Voice AI reliability:** Interruptions, background noise, accents and connection failures can affect the interview.
+**Voice AI reliability (M2):** Interruptions, background noise, accents and connection failures can affect the interview.
 
 **Incorrect requirements extraction:** AI may misunderstand a client's intention or assign too much certainty to an answer.
 
@@ -827,3 +864,35 @@ It is not responsible for independently guaranteeing that a proposed architectur
 Its output must provide the Software Factory with sufficiently complete, structured and approved information to begin the development lifecycle under the factory's existing controls.
 
 **The ultimate objective is to ensure that every project entering the Software Factory starts with a clear understanding of what needs to be built, why it needs to be built, how success will be measured and what technical approach is appropriate.**
+
+---
+
+# 18. Open decisions
+
+Decisions the product owner still has to make. Each has a recommendation in `DECISIONS.md` and a work order that cannot start until it is made.
+
+Decided on 2026-12-13 and no longer open: the languages are English and Swedish, and the Supabase project is hosted in Frankfurt (`DECISIONS.md`, ADR-015 and ADR-016).
+
+| # | Question | Recommendation | Closed by |
+|---|---|---|---|
+| 1 | Does the hosting plan's terms cover business use, and is every processor's data-processing agreement accepted? | Confirm before the first paying client | WO-34 |
+| 2 | Which stack patterns may the architecture recommendation choose from? | An owner-written catalogue; never outside it | WO-41 |
+| 3 | How does an approved package enter the Software Factory? | To be agreed with the factory side | WO-44 |
+
+---
+
+# 19. Changes in version 1.1
+
+Recorded 2026-12-13.
+
+- The single release of version 1.0 is split into three milestones (section 12): text first, voice second, architecture recommendation and factory integration third. Section 13 is tagged accordingly.
+- An invitation is bound to an email address and the client proves control of it (sections 2.1 and 10).
+- The structured requirement record is the source of truth; the PRD is generated from it (section 5).
+- Submission to the Software Factory and status synchronisation move to M3; M1 exports the package (sections 7.4 and 9).
+- Success metrics are to be given operational definitions before the pilot (section 14).
+- Open decisions are listed in section 18.
+- The languages are English and Swedish (sections 2.4 and 12) and the database region is Frankfurt; both were decided on 2026-12-13.
+- The vision describes a text or voice interview, because M1 is by text (section 1.1).
+
+Not changed: the discovery framework (section 3), the requirements analysis (section 4), the security and non-functional requirements (sections 10 and 11), the product principles (section 16) and the final product definition (section 17).
+

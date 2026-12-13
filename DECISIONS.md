@@ -1,0 +1,240 @@
+# Decisions — AI Client Discovery Portal
+
+One record per decision that shaped the product: what was decided, why, and what it costs. Open decisions name the work order that closes them. A decision is changed by adding a new record that supersedes the old one, never by rewriting history.
+
+**Legend:** decided · open · superseded
+
+| # | Decision | Status |
+|---|---|---|
+| [ADR-001](#adr-001--text-first-voice-second-architecture-and-factory-third) | Milestone order | decided |
+| [ADR-002](#adr-002--built-interactively-now-with-a-factory-ready-contract) | Build path | decided |
+| [ADR-003](#adr-003--vercel-render-supabase-and-livekit-azure-deferred) | Hosting | decided |
+| [ADR-004](#adr-004--an-invitation-is-bound-to-an-email) | Client identity | decided |
+| [ADR-005](#adr-005--the-requirement-record-is-the-truth) | PRD source of truth | decided |
+| [ADR-006](#adr-006--claude-behind-one-adapter) | Runtime model | decided |
+| [ADR-007](#adr-007--the-implementers-model-is-a-separate-decision) | Who writes the code | decided |
+| [ADR-008](#adr-008--no-copyleft-dependency-in-a-commercial-product) | Licences | decided |
+| [ADR-009](#adr-009--markdown-and-json-are-the-documents) | Document formats | decided |
+| [ADR-010](#adr-010--the-browser-talks-to-one-origin) | Frontend and API | decided |
+| [ADR-011](#adr-011--isolation-is-enforced-in-the-database) | Tenancy | decided |
+| [ADR-012](#adr-012--two-test-legs) | Testing | decided |
+| [ADR-013](#adr-013--the-model-proposes-and-code-decides) | Model boundaries | decided |
+| [ADR-014](#adr-014--a-scanner-port-with-two-always-on-engines) | Malware scanning | decided |
+| [ADR-015](#adr-015--interface-and-interview-languages) | Languages | decided 2026-12-13 |
+| [ADR-016](#adr-016--supabase-region) | Data region | decided 2026-12-13 |
+| [ADR-017](#adr-017--architecture-recommendations-stay-inside-a-catalogue) | Architecture catalogue | **open** (WO-41) |
+| [ADR-018](#adr-018--the-factory-intake-contract) | Factory integration | **open** (WO-44) |
+| [ADR-019](#adr-019--sentry-only) | Observability | decided |
+| [ADR-020](#adr-020--a-postgres-table-as-the-queue) | Background work | decided |
+| [ADR-021](#adr-021--voice-is-a-thin-agent-on-the-same-engine) | Voice | decided in principle; providers open (WO-35) |
+| [ADR-022](#adr-022--a-clamav-service-in-production) | Scan tier in production | **open** (WO-17) |
+
+---
+
+### ADR-001 — Text first, voice second, architecture and factory third
+
+**Status:** decided 2026-12-13 · **Supersedes:** PRD v1.0 §12, which put everything in one release.
+
+**Decision.** M1 delivers the whole journey by text: invitation, interview, documents, requirements with evidence, a generated PRD, two-party approval and an exported handover package. M2 adds voice on the same engine. M3 adds the architecture recommendation and submission to the factory.
+
+**Because.** The original "MVP" was several months of work before a client touched anything, and its riskiest parts (voice latency, an unconstrained architecture recommender, a factory integration with no intake to call) were not what proves the product. The requirements engine is the product; voice is a channel onto it.
+
+**Consequences.** The engine is built channel-neutral from WO-11. The PRD's acceptance criteria are tagged by milestone. The factory's own intake does not exist yet, so M3's integration waits on ADR-018.
+
+### ADR-002 — Built interactively now, with a factory-ready contract
+
+**Status:** decided 2026-12-13.
+
+**Decision.** The work orders are built in interactive sessions with the owner until the Software Factory finishes its implementor refactor (F-55). They are written in the factory's contract format so that whichever orders remain can run through the factory afterwards.
+
+**Because.** Waiting for the factory costs months; building without a contract would mean rewriting the plan when the factory became available.
+
+**Consequences.** `.factory/tasks.json` and `.factory/project.yaml` are kept valid against the factory's loaders, and `scripts/check_queue_sync.py` keeps them equal to `BUILD-ORDER.md`. WO-02 to WO-08 are always built interactively: they create the files the factory's gates protect.
+
+### ADR-003 — Vercel, Render, Supabase and LiveKit; Azure deferred
+
+**Status:** decided 2026-12-13 · **Supersedes:** the Azure Container Apps suggestion of the first stack review.
+
+**Decision.** Next.js on Vercel with its functions pinned to `fra1`; the FastAPI service on Render in Frankfurt; Postgres, Auth and Storage on Supabase in an EU region (ADR-016); LiveKit Cloud for voice from M2.
+
+**Because.** The owner judged Azure too expensive before the product has revenue. These four keep compute and data in the EU on free or cheap tiers and reuse accounts and tooling the owner already runs.
+
+**Consequences.** Vercel's function region must be set explicitly or it defaults to the United States (asserted by a test). Render's free instances spin down (about a minute to return). Free-tier mail limits apply until custom SMTP is configured (ARCHITECTURE §12). Moving to Azure later is a deployment change, not an architecture change.
+
+### ADR-004 — An invitation is bound to an email
+
+**Status:** decided 2026-12-13.
+
+**Decision.** An invitation names one email address. The client proves control of that mailbox by signing in with a code sent to it before any project content is shown. A bare link opens nothing.
+
+**Because.** A plain link is a bearer credential: anyone it is forwarded to could answer the interview and approve the scope in the client's name. The PRD requires recorded approver identity.
+
+**Consequences.** Supabase Auth is in the invitation path, so custom SMTP is needed before real clients. The sign-in adds one step for the client.
+
+### ADR-005 — The requirement record is the truth
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Requirements, their evidence and the findings are the source of truth. The PRD is rendered from them. Edits are made to the record and the document is regenerated; nobody edits the document's text.
+
+**Because.** Free-text edits to a generated document make the approved document and the requirement records diverge silently, and whatever consumes the handover inherits the divergence.
+
+**Consequences.** Every regeneration is a new immutable version with a content hash, and approvals bind to it.
+
+### ADR-006 — Claude behind one adapter
+
+**Status:** decided 2026-12-13.
+
+**Decision.** The runtime model is Claude through the official SDK, behind one `LLMClient` adapter. The default model is `claude-opus-5-5` for every purpose; the owner may override one purpose in settings.
+
+**Because.** Structured output and single, tool-free calls are what extraction needs here, and the adapter keeps the provider replaceable.
+
+**Consequences.** A cheaper model is the owner's decision, taken on numbers from the evaluation (WO-32), never a default. Inference location is treated as outside the EU until verified (ARCHITECTURE §11).
+
+### ADR-007 — The implementer's model is a separate decision
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Which model writes this repository's code (the owner's session tool now; the factory's default stack if WO-47 runs) is unrelated to which model the product calls at runtime, and is recorded separately.
+
+**Because.** The two are easy to confuse. One sees source code; the other sees client data.
+
+**Consequences.** No credential of the runtime provider is ever present in a build or test environment. Tests use recorded responses; live calls are opt-in.
+
+### ADR-008 — No copyleft dependency in a commercial product
+
+**Status:** decided 2026-12-13 · **Supersedes:** PyMuPDF in the first stack review.
+
+**Decision.** PyMuPDF is not used (GNU AGPL or a paid licence). PDF text comes from pypdf and pdfplumber; Word and Excel from python-docx and openpyxl. psycopg (LGPL-3.0) is used unmodified as a dynamic dependency.
+
+**Because.** The PRD's tenth objective is a product that can be sold; an AGPL obligation over the whole application contradicts it.
+
+**Consequences.** Licence expressions of every direct dependency were read from the registries on 2026-12-13. New dependencies repeat that check (WO-27 adds the audit jobs).
+
+### ADR-009 — Markdown and JSON are the documents
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Generated documents are Markdown and structured JSON. No PDF or DOCX generator is built in M1; the browser's print gives a PDF when someone needs one.
+
+**Because.** Markdown is deterministic, diffable and hashable, and a layout library is a maintenance cost for a v1 that is read on screen.
+
+**Consequences.** A server-side PDF or DOCX export becomes a work order when a client asks for it.
+
+### ADR-010 — The browser talks to one origin
+
+**Status:** decided 2026-12-13.
+
+**Decision.** All calls from the browser go to the Next.js origin. A route handler forwards them to the API with the session the server holds, against a path and method allowlist. The refresh token is an http-only cookie; the access token stays in server memory.
+
+**Because.** No token is readable by page scripts, the API needs no cross-origin configuration, and there is one place to add headers and request-forgery checks.
+
+**Consequences.** Vercel functions carry every API call (the Hobby ceiling is 300 seconds per function). If that ever binds, `apiFetch()` is the single place to switch to direct calls. No commercial-use restriction was found on Vercel's Hobby and fair-use pages on 2026-12-13; the terms of service were not reviewed, and the owner confirms them before paying clients use the product (WO-34).
+
+### ADR-011 — Isolation is enforced in the database
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Every tenant table has row-level security. Request transactions run as `authenticated` with the verified subject; jobs and boot run as the table owner and scope themselves explicitly. The Data API is not exposed and `anon` is granted nothing.
+
+**Because.** "A client must never see another client's data" is the one promise the product cannot break, and it should not depend on every query remembering its `WHERE`.
+
+**Consequences.** The design is the one JobFinderOS runs in production on the same stack. Isolation is proved only on the Postgres test leg (ADR-012), so that leg is required in CI.
+
+### ADR-012 — Two test legs
+
+**Status:** decided 2026-12-13.
+
+**Decision.** The suite runs on SQLite everywhere and offline, and again on Postgres in CI where a service container provides the database. The Postgres leg fails if any test is skipped.
+
+**Because.** SQLite is fast and needs nothing installed, which keeps the inner loop and the factory's gates quick; it has no row-level security, so it cannot prove the property that matters most.
+
+**Consequences.** Row-level-security tests are Postgres-only by design and say so. Migrations and queries are written for both dialects, which forbids database-specific shortcuts in the application's own tables.
+
+### ADR-013 — The model proposes, and code decides
+
+**Status:** decided 2026-12-13.
+
+**Decision.** The model has no tools. Everything it returns is structured output, validated on the server against the source it claims to quote, and stored only under a status assigned by rules. Only a person confirms a requirement.
+
+**Because.** The PRD forbids invented requirements and silent assumptions. A rule that lives in code can be tested; a rule that lives in a prompt cannot.
+
+**Consequences.** Coverage, planning and completion are plain code (WO-11). Prompt changes are pinned by hash and judged by the evaluation, not by feel.
+
+### ADR-014 — A scanner port with two always-on engines
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Uploads are scanned by structural rules and a small YARA rule set everywhere, and by ClamAV as well when a `clamd` is configured. Strict mode fails closed without ClamAV.
+
+**Because.** ClamAV is a service to run, update and pay compute for; a third-party scanning service would mean uploading client documents to it; structural rules and YARA cost nothing extra to run.
+
+**Consequences.** Standard mode is not an antivirus engine and the documentation says so. Whether production runs a ClamAV service is ADR-022.
+
+### ADR-015 — Interface and interview languages
+
+**Status:** decided 2026-12-13 · **Closes:** WO-01.
+
+**Decision.** M1 ships in English and Swedish, for the interface and for the interview. Swedish is added by one work order (WO-20) on a code base that is language-neutral from the start.
+
+**Because.** The owner's market is Sweden, his other product is already bilingual, and retrofitting a second language costs far more than building with one typed dictionary from the first string.
+
+**Consequences.** The evaluation baseline (WO-32) includes Swedish personas with English technical terms. No other language is in scope.
+
+### ADR-016 — Supabase region
+
+**Status:** decided 2026-12-13.
+
+**Decision.** The Supabase project is created in Frankfurt (`eu-central-1`), a specific EU region. The owner step of WO-30 creates it, and the region cannot be changed afterwards.
+
+**Because.** Frankfurt is where the Render service runs and where the LiveKit project's data region sits, so database, API and voice stay in one place. The general "Europe" grouping was not used because it also includes London and Zurich.
+
+### ADR-017 — Architecture recommendations stay inside a catalogue
+
+**Status:** open · closed by WO-41.
+
+**Question.** Which stack patterns may the product recommend, and may it ever step outside them?
+
+**Recommendation.** An owner-written catalogue of stacks the organisation can build and support; never outside it. A project that fits nothing is routed to a human architect.
+
+**Because.** An unconstrained model writes plausible, generic advice the organisation cannot stand behind.
+
+### ADR-018 — The factory intake contract
+
+**Status:** open · closed by WO-44.
+
+**Question.** How does an approved package enter the Software Factory: an intake API or a repository drop that `factory import` consumes? How does it authenticate, how are duplicates prevented, how does status return, and which factory work order builds it?
+
+**Constraint.** The portal proposes work orders and never approves or starts them.
+
+### ADR-019 — Sentry only
+
+**Status:** decided 2026-12-13 · **Supersedes:** "Sentry and OpenTelemetry" in the first stack review.
+
+**Decision.** Sentry for errors, tracing and logs on both tiers; structured JSON logs on stdout; no metrics backend or separate tracing exporter.
+
+**Because.** One tool is enough for a product run by one person, and it is the tool the owner already operates.
+
+### ADR-020 — A Postgres table as the queue
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Background jobs live in a Postgres table with leases, drained in-process or by a worker command. No Redis.
+
+**Because.** The volume is a handful of jobs per interview, and a broker is one more service to run, secure and pay for.
+
+### ADR-021 — Voice is a thin agent on the same engine
+
+**Status:** decided in principle 2026-12-13; speech providers open until WO-35.
+
+**Decision.** Voice runs on LiveKit. The agent only converts between speech and the interview turn API; it owns no state. Recording is off by default and its retention is a policy of its own.
+
+**Because.** Requirements must behave identically whatever channel they arrived on, and replacing a speech provider must not touch the engine.
+
+### ADR-022 — A ClamAV service in production
+
+**Status:** open · closed by the owner step of WO-17.
+
+**Question.** When is a paid instance or a private ClamAV service worth running so production can use strict mode?
+
+**Default until decided.** Production runs standard mode: structural rules and YARA.
