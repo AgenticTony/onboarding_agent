@@ -116,7 +116,7 @@
         },
         {
           "id": "AC-2",
-          "text": "Configuration is read through one typed `Settings` class (pydantic-settings): unknown environment keys are refused, required values are validated at import when `ENV=production`, and a source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
+          "text": "Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`. A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_2"
@@ -140,7 +140,7 @@
         },
         {
           "id": "AC-5",
-          "text": "The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.",
+          "text": "The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `PORTAL_ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_5"
@@ -254,7 +254,7 @@
           "text": "A Next.js App Router application with TypeScript strict mode and Tailwind CSS renders a placeholder home page; `npm run build` succeeds with no network access beyond the npm registry (fonts are self-hosted or system stacks, never `next/font/google`).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build",
+            "ref": "cd frontend && PORTAL_API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build",
             "expect": "exit 0"
           }
         },
@@ -568,7 +568,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Access tokens are verified, never merely decoded: signature against the project's JWKS (fetched over HTTPS from `SUPABASE_URL`, cached, key id pinned), an issuer belonging to the configured Supabase project and the audience Supabase signs for its access tokens (confirmed against a real token at build time). Tests mint tokens with a test key pair and a stubbed JWKS fetch, and prove that an expired token, a wrong issuer, a wrong audience, a wrong key, `alg=none` and an algorithm-confusion token are each rejected with 401.",
+          "text": "Access tokens are verified, never merely decoded: signature against the project's JWKS (fetched over HTTPS from `PORTAL_SUPABASE_URL`, cached, key id pinned), an issuer belonging to the configured Supabase project and the audience Supabase signs for its access tokens (confirmed against a real token at build time). Tests mint tokens with a test key pair and a stubbed JWKS fetch, and prove that an expired token, a wrong issuer, a wrong audience, a wrong key, `alg=none` and an algorithm-confusion token are each rejected with 401.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo05.py::test_ac_1"
@@ -944,7 +944,7 @@
         },
         {
           "id": "AC-3",
-          "text": "The bridge forwards to the backend named by `API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy.",
+          "text": "The bridge forwards to the backend named by `PORTAL_API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy.",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --test tests/wo08_bridge.test.ts",
@@ -1384,7 +1384,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "One `LLMClient` protocol with two implementations behind a registry chosen by `LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.",
+          "text": "One `LLMClient` protocol with two implementations behind a registry chosen by `PORTAL_LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo12.py::test_ac_1"
@@ -1424,7 +1424,7 @@
         },
         {
           "id": "AC-6",
-          "text": "Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `RUN_LLM_SMOKE=1` is skipped by default.",
+          "text": "Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `PORTAL_RUN_LLM_SMOKE=1` is skipped by default.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo12.py::test_ac_6"
@@ -1532,7 +1532,7 @@
         },
         {
           "id": "AC-2",
-          "text": "One drainer runs as an in-process thread in the API (`JOBS_DRAINER=thread`), inline for tests or as `python -m app.worker`; tests drive `drain_once(kind)` and never depend on thread timing.",
+          "text": "One drainer runs as an in-process thread in the API (`PORTAL_JOBS_DRAINER=thread`), inline for tests or as `python -m app.worker`; tests drive `drain_once(kind)` and never depend on thread timing.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo13.py::test_ac_2"
@@ -2017,7 +2017,7 @@
         },
         {
           "id": "AC-3",
-          "text": "A ClamAV engine speaks to `clamd` over its INSTREAM protocol when `CLAMD_HOST` is set. Its integration test runs against a real `clamd` in CI (service container) and is skipped elsewhere; CI fails if that test is skipped on the job that provides `clamd`.",
+          "text": "A ClamAV engine speaks to `clamd` over its INSTREAM protocol when `PORTAL_CLAMD_HOST` is set. Its integration test runs against a real `clamd` in CI (service container) and is skipped elsewhere; CI fails if that test is skipped on the job that provides `clamd`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo17.py::test_ac_3"
@@ -3183,7 +3183,7 @@
         },
         {
           "id": "AC-5",
-          "text": "Production guards at boot: `ENV=production` refuses to start with `DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.",
+          "text": "Production guards at boot: `PORTAL_ENV=production` refuses to start with `PORTAL_DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo27.py::test_ac_5"
@@ -3516,7 +3516,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `DEBUG` environment migrates freely (one test per case).",
+          "text": "Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `PORTAL_DEBUG` environment migrates freely (one test per case).",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo30.py::test_ac_1"
@@ -3749,7 +3749,7 @@
         },
         {
           "id": "AC-2",
-          "text": "The harness replays scripted interviews (personas with known facts, seeded contradictions and deliberately vague answers, in English and in Swedish with English technical terms) through the real interview pipeline with a provider chosen by flag: with the fake provider it is deterministic and runs in CI; with the live provider it runs only behind `RUN_LLM_EVAL=1` under a hard cost cap.",
+          "text": "The harness replays scripted interviews (personas with known facts, seeded contradictions and deliberately vague answers, in English and in Swedish with English technical terms) through the real interview pipeline with a provider chosen by flag: with the fake provider it is deterministic and runs in CI; with the live provider it runs only behind `PORTAL_RUN_LLM_EVAL=1` under a hard cost cap.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo32.py::test_ac_2"
@@ -4149,7 +4149,7 @@
         },
         {
           "id": "AC-5",
-          "text": "Recording is off: no room is recorded or egressed unless `VOICE_RECORDING_ENABLED` is set, changing it writes an audit event, and each voice minute's usage and cost are recorded in the model-call ledger.",
+          "text": "Recording is off: no room is recorded or egressed unless `PORTAL_VOICE_RECORDING_ENABLED` is set, changing it writes an audit event, and each voice minute's usage and cost are recorded in the model-call ledger.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo36.py::test_ac_5"

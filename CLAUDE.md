@@ -7,7 +7,7 @@ Context and binding standards for every session that builds in this repository, 
 ## Who does what
 
 - **The owner** starts sessions, makes decisions and merges every pull request.
-- **The orchestrator session** (`AI Client Discovery Portal stack`) assigns each work order, sends each session its brief, reviews every pull request against its order and this document, and sends work back until it meets the bar. It never merges.
+- **The orchestrator session** (`AI Client Discovery Portal stack`) prepares each worktree and brief, reviews each session's local commit against its order and this document before anything is pushed, and sends work back until it meets the bar. It never merges.
 - **A work session** builds one work order, or one slice of one, in its own worktree and hands back a pull request and a completion report. It never merges and never pushes to `main`.
 
 ## Read before you touch anything
@@ -32,9 +32,10 @@ A work order names the sections of `ARCHITECTURE.md` it depends on. Read those s
 6. **Run everything before you claim anything.** Lint, type-check, the suite on SQLite and on Postgres, the frontend tests. Run each criterion's check and keep the output.
 7. **Rebase before you hand back.** `git fetch origin`, then rebase onto `origin/main` if it moved. Resolve conflicts, then look for the two a rebase can hide: more than one Alembic head (create a merge revision; never re-parent a migration by hand) and a lock file that no longer matches its requirements file (only one session in a wave changes a manifest, so this means something is wrong: stop and ask). Re-run everything afterwards.
 8. **Re-read your own diff as a hostile reviewer.** For each changed line, trace it to the behaviour a user or another component observes. Sweep every surface of a decision: code, tests, interface copy, documents.
-9. **Open the pull request** from `wo/NN-short-name` into `main`. Its title and body carry one line of evidence per criterion, a **Documentation read** section listing the pages consulted, and a **Not verified** section. They name no AI tool: no "assisted by", no "generated with", no co-author line.
-10. **Hand back by message.** Send the orchestrator session (`AI Client Discovery Portal stack`) the pull request link, the branch, the worktree, any deviation from the order, and what was not verified. Expect findings. Fix them on the same branch, re-run everything and report again. The order is finished when the owner merges.
-11. **Clean up after the merge.** Remove your worktree and delete the branch.
+9. **Squash to one commit and keep it local.** When everything is green, squash your work into one Conventional Commit with the order id in the subject and no trailer lines. Do not push yet.
+10. **Report to the orchestrator.** Send the session `AI Client Discovery Portal stack` a message with the worktree, the branch, the exact commit, the red-first results, the green results, the **Documentation read** list, each attack from your brief with its result, every deviation from the order, and what was not verified. Expect findings. Fix them on the same branch, squash again, re-run everything and report again.
+11. **Push and open the pull request only when told.** After the review passes, rebase onto `origin/main`, re-run everything, push, and open the pull request from `wo/NN-short-name` into `main`. Its title and body carry one line of evidence per criterion, a **Documentation read** section and a **Not verified** section. They name no AI tool: no "assisted by", no "generated with", no co-author line. The owner merges.
+12. **Clean up after the merge.** Remove your worktree and delete the branch.
 
 **Stop and ask the orchestrator when:** the order is wrong or ambiguous; an open decision in `DECISIONS.md` blocks it; the documentation contradicts the plan; you need a protected path, a pytest configuration file, a dependency the order does not list, a real API key, or a file outside the scope; or a change touches authentication, payments or safety (any path under the `auth` or `safety` risk globs in `.factory/project.yaml`).
 
@@ -65,7 +66,7 @@ The orchestrator reviews to this bar and sends work back that does not meet it:
 
 ## Engineering standards (binding)
 
-- **Python.** Version 3.12. Type hints on every function. Google-style docstrings. `ruff` clean under `backend/ruff.toml`. All configuration through the one `Settings` class; nothing else reads `os.environ`. Dependency pins in the three requirements files, checked by `backend/scripts/check_dev_lock.py`.
+- **Python.** Version 3.12. Type hints on every function. Google-style docstrings. `ruff` clean under `backend/ruff.toml`. All configuration through the one `Settings` class, with the prefix `PORTAL_`; nothing else reads `os.environ`, and variables owned by other tools keep their names. Dependency pins in the three requirements files, checked by `backend/scripts/check_dev_lock.py`.
 - **Database.** Every tenant table inherits the tenant base and gets its policies in `backend/app/core/rls/` in the same change as its migration. Two session factories exist and no third: the request factory and the service factory. Never a Data API call from the browser.
 - **API.** Every input is validated with pydantic: length caps, no unknown fields. Errors are JSON. Identity comes only from the principal dependencies. A foreign id answers 404, never 403.
 - **Frontend.** TypeScript strict. Every string through the i18n module. Markdown rendered as sanitised React. No token in the browser. Every state-changing call passes the origin and forgery checks.

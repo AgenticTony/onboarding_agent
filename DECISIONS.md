@@ -31,6 +31,7 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-023](#adr-023--parallel-sessions-in-separate-worktrees) | How orders are built | decided 2026-12-13 |
 | [ADR-024](#adr-024--official-documentation-before-code) | Documentation first | decided 2026-12-13 |
 | [ADR-025](#adr-025--the-knowledge-graph-is-local-and-maintained-by-the-orchestrator) | Knowledge graph | decided 2026-12-13 |
+| [ADR-026](#adr-026--application-settings-are-prefixed-and-boot-refuses-an-unknown-one) | Configuration | decided 2026-12-13 |
 
 ---
 
@@ -271,3 +272,13 @@ One record per decision that shaped the product: what was decided, why, and what
 **Because.** The graph file is rewritten whole on every build. Committed, it would conflict in every parallel pull request; rebuilt in each worktree, it would re-read every document in every session.
 
 **Consequences.** The graph describes `main` at its last rebuild and knows nothing of a branch. A session's own changes are found with ordinary search.
+
+### ADR-026 — Application settings are prefixed, and boot refuses an unknown one
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Every setting the application owns is a field of one `Settings` class with the prefix `PORTAL_`, and boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Variables owned by other tools keep their names.
+
+**Because.** The plan first asked only that "unknown environment keys are refused". pydantic-settings does not do that for the process environment: its documentation says a variable that matches no field is ignored even with `extra="forbid"`, so a misspelled name silently leaves a default in use. A prefix is the only way to tell a misspelled setting from the system's own variables.
+
+**Consequences.** A typo in a deployment variable stops the application at boot instead of changing its behaviour quietly. Every setting named in a work order carries the prefix.
