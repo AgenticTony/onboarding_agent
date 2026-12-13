@@ -132,7 +132,7 @@
         },
         {
           "id": "AC-4",
-          "text": "The deployment contract is pinned by a source-level test: the Dockerfile uses `python:3.12-slim`, installs only the production lock and ends with a non-root `USER`; the CI workflow has a backend job that runs ruff and the whole suite on both SQLite and a Postgres service, and a docker job that builds the image and requests `/health` (WO-03 adds the frontend job).",
+          "text": "The deployment contract is pinned by a source-level test: the Dockerfile uses `python:3.12-slim`, installs only the production lock and ends with a non-root `USER`; the CI workflow has a backend job that runs ruff and the whole suite on both SQLite and a Postgres service, and a docker job that builds the image and requests `/health`. The frontend job is not in this file: WO-03 ships its own workflow, so the two orders never edit the same file.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_4"
@@ -213,7 +213,7 @@
       "priority": "P1",
       "status": "draft",
       "depends_on": [
-        "WO-02"
+        "WO-00"
       ],
       "risk": [
         "new_dependency",
@@ -244,7 +244,7 @@
           "frontend/.env.example",
           "frontend/.gitignore",
           "frontend/README.md",
-          ".github/workflows/ci.yml",
+          ".github/workflows/frontend.yml",
           "vercel.json"
         ]
       },
@@ -278,7 +278,7 @@
         },
         {
           "id": "AC-4",
-          "text": "All user-facing copy goes through one typed i18n module (`en` dictionary, `useT()` hook, interpolation helpers); a test walks the dictionary and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason).",
+          "text": "All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason).",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --test tests/wo03_i18n.test.ts",
@@ -287,10 +287,10 @@
         },
         {
           "id": "AC-5",
-          "text": "The frontend test runner is Node's built-in `node --test` over `tests/**/*.test.ts`, run as `npm test`; CI has a frontend job that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`.",
+          "text": "The frontend test runner is Node's built-in `node --test` over `tests/**/*.test.ts`, run as `npm test`; CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && npm test",
+            "ref": "cd frontend && npm test && test -f .github/workflows/frontend.yml",
             "expect": "exit 0"
           }
         }
@@ -432,7 +432,7 @@
         },
         {
           "id": "AC-3",
-          "text": "Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.",
+          "text": "Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo04.py::test_ac_3"

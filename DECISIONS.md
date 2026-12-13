@@ -28,6 +28,9 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-020](#adr-020--a-postgres-table-as-the-queue) | Background work | decided |
 | [ADR-021](#adr-021--voice-is-a-thin-agent-on-the-same-engine) | Voice | decided in principle; providers open (WO-35) |
 | [ADR-022](#adr-022--a-clamav-service-in-production) | Scan tier in production | **open** (WO-17) |
+| [ADR-023](#adr-023--parallel-sessions-in-separate-worktrees) | How orders are built | decided 2026-12-13 |
+| [ADR-024](#adr-024--official-documentation-before-code) | Documentation first | decided 2026-12-13 |
+| [ADR-025](#adr-025--the-knowledge-graph-is-local-and-maintained-by-the-orchestrator) | Knowledge graph | decided 2026-12-13 |
 
 ---
 
@@ -238,3 +241,33 @@ One record per decision that shaped the product: what was decided, why, and what
 **Question.** When is a paid instance or a private ClamAV service worth running so production can use strict mode?
 
 **Default until decided.** Production runs standard mode: structural rules and YARA.
+
+### ADR-023 — Parallel sessions in separate worktrees
+
+**Status:** decided 2026-12-13 · **Supersedes:** the "one session at a time" rule carried over from JobFinderOS.
+
+**Decision.** Work orders run in parallel where their dependencies allow. Each session works in its own git worktree and branch and never merges. An orchestrator session assigns, briefs and reviews; the owner merges. Two orders that both change dependency manifests never share a wave.
+
+**Because.** The old rule existed because two sessions shared one checkout. Separate worktrees remove the shared files. What remains is merge conflicts, which the shapes in `CLAUDE.md` keep trivial. Measured on the M1 queue, its 46 build sessions take about 25 session-lengths with two sessions at a time and about 24 with three: the rest is a dependency chain.
+
+**Consequences.** Every session rebases and re-runs everything before it hands back. A third session adds almost nothing until a long order on the chain is split. The factory path is unchanged: it runs one writer at a time.
+
+### ADR-024 — Official documentation before code
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Every work order carries a **Read first** line naming the official documentation for each library, service and tool it touches. A session reads it from the source before writing code, lists what it read in the pull request, and stops when it contradicts the plan.
+
+**Because.** These providers change quickly. In this project's own planning, three behaviours that would have been stated wrongly from memory were caught by the documentation: Vercel's default function region, Supabase's built-in mail limit and its immutable project region. A line in the order makes the requirement checkable.
+
+**Consequences.** `BUILD-ORDER.md` is the line's only home; the machine contract has no field for it. The factory's `docs_allowlist` covers the same domains.
+
+### ADR-025 — The knowledge graph is local and maintained by the orchestrator
+
+**Status:** decided 2026-12-13.
+
+**Decision.** A graphify graph of the repository lives in the main checkout only, is not committed, and is rebuilt by the orchestrator after each merge. Work sessions query it read-only from the main checkout.
+
+**Because.** The graph file is rewritten whole on every build. Committed, it would conflict in every parallel pull request; rebuilt in each worktree, it would re-read every document in every session.
+
+**Consequences.** The graph describes `main` at its last rebuild and knows nothing of a branch. A session's own changes are found with ordinary search.

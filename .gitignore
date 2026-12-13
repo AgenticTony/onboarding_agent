@@ -1,0 +1,10 @@
+# Local tooling state and secrets. WO-02 extends this for the backend and frontend.
+.DS_Store
+.env
+.env.*
+!.env.example
+.venv/
+node_modules/
+
+# graphify knowledge graph: local to the main checkout, rebuilt by the orchestrator (ADR-025)
+graphify-out/

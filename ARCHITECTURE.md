@@ -91,6 +91,7 @@ frontend/
   src/i18n/  tests/ (Node)  e2e/ (Playwright)
 voice/                 spike/ (M2 entry) · agent/
 ops/  docs/  legal/  scripts/
+graphify-out/         knowledge graph of the repository; local only, never committed (ADR-025)
 .factory/              tasks.json · project.yaml · baselines.json
 ```
 

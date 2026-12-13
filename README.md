@@ -29,7 +29,9 @@ docs/  legal/  ops/   created by the work orders that need them
 
 ## Two ways the work gets built
 
-Work orders are built in interactive sessions with the owner until the Software Factory is ready for them. They are written in the factory's contract format so either path works; `BUILD-ORDER.md` explains the protocol.
+Work orders are built in parallel sessions, each in its own worktree, briefed and reviewed by an orchestrator session, and merged by the owner. They are written in the Software Factory's contract format so that whichever are still open can run through the factory later. `BUILD-ORDER.md` has the schedule and `CLAUDE.md` the protocol every session follows.
+
+The repository also has a graphify knowledge graph, kept locally in the main checkout and queried by sessions before they search; see `CLAUDE.md`.
 
 ## Checks
 

@@ -140,6 +140,8 @@ deploy:
 
 live_checks: {}
 
+# Official documentation a session may fetch. It mirrors the Read first lines of the work
+# orders (BUILD-ORDER.md) and the host list was checked to resolve on 2026-12-13.
 docs_allowlist:
   - fastapi.tiangolo.com
   - docs.sqlalchemy.org
@@ -157,6 +159,43 @@ docs_allowlist:
   - vercel.com
   - resend.com
   - docs.livekit.io
+  - starlette.dev
+  - docs.pytest.org
+  - docs.astral.sh
+  - pip.pypa.io
+  - docs.docker.com
+  - docs.github.com
+  - nodejs.org
+  - typescriptlang.org
+  - eslint.org
+  - www.radix-ui.com
+  - react-hook-form.com
+  - zod.dev
+  - postgresql.org
+  - www.postgresql.org
+  - psycopg.org
+  - sqlite.org
+  - pyjwt.readthedocs.io
+  - docs.python.org
+  - rfc-editor.org
+  - developer.mozilla.org
+  - owasp.org
+  - www.w3.org
+  - w3.org
+  - github.com
+  - pillow.readthedocs.io
+  - python-docx.readthedocs.io
+  - openpyxl.readthedocs.io
+  - yara.readthedocs.io
+  - docs.clamav.net
+  - eicar.org
+  - jinja.palletsprojects.com
+  - commonmark.org
+  - json-schema.org
+  - python-jsonschema.readthedocs.io
+  - docs.npmjs.com
+  - eur-lex.europa.eu
+  - docs.sentry.io
 
 network_allowlist:
   - pypi.org
