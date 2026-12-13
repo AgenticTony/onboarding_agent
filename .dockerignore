@@ -1,0 +1,11 @@
+# Root build context. No image is built from the repository root today; this
+# list makes sure a stray `docker build .` can never pull in local state,
+# secrets, the knowledge graph or another session's worktree files.
+.git/
+.env
+.env.*
+.graphify-out/
+docs/briefs/
+node_modules/
+**/__pycache__/
+**/*.pyc

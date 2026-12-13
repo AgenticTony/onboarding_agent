@@ -1,0 +1,15 @@
+# The image carries application code and the production lock only. This
+# list keeps the build context, and the image, free of development tools,
+# local state and secrets.
+.venv/
+.env
+tests/
+scripts/
+__pycache__/
+*.pyc
+.pytest_cache/
+ruff.toml
+requirements.txt
+requirements.dev.lock
+.git/
+.gitignore

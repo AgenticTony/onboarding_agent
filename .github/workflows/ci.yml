@@ -1,0 +1,98 @@
+# Backend CI: the dependency locks and the build-order contract, then lint
+# and the whole suite on both database legs, then the production image.
+#
+# Triggers are `push` to main and `pull_request` only: this repository is
+# public and anyone can open a pull request, so this workflow never uses a
+# trigger that runs fork code with this repository's token, and it uses no
+# repository secrets at all.
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    # Runs once per database leg: sqlite (default) and postgres (a service
+    # container matching the Postgres major version Supabase runs, 17).
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    # A hung job on a public repository burns hours of runner time for
+    # nothing; fifteen minutes is ample for this suite.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+        include:
+          # Only the postgres leg points the suite at a database. The
+          # database name ends in _ci, the naming rule the test bootstrap
+          # refuses to bend (ARCHITECTURE.md §13). No password segment:
+          # the service container authenticates by trust.
+          - database: postgres
+            portal_test_database_url: postgresql://postgres@localhost:5432/postgres_ci
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Trust authentication instead of a password: the container is
+          # ephemeral, single-job, and reachable only from this job's
+          # runner — and no password belongs in a workflow file of a
+          # public repository. Under trust the image requires no
+          # password variable at all.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres_ci
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          # pip cache keyed on the dev lock, the only file that names what
+          # this job installs.
+          cache: pip
+          cache-dependency-path: backend/requirements.dev.lock
+      - name: Check the dependency locks
+        run: python backend/scripts/check_dev_lock.py
+      - name: Check the build order and the queue agree
+        run: python scripts/check_queue_sync.py
+      - name: Install the development lock
+        run: python -m pip install -r backend/requirements.dev.lock
+      - name: Lint
+        run: ruff check backend/app backend/tests backend/scripts
+      - name: Test
+        working-directory: backend
+        env:
+          PORTAL_TEST_DATABASE_URL: ${{ matrix.portal_test_database_url }}
+        run: python -m pytest tests/ -q
+
+  docker:
+    # The deployment contract, exercised as CI: build the production image,
+    # run it, request /health and prove the service user is not root.
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    # Same reason as the backend job: a hung build must not burn hours.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t oap-backend ./backend
+      - name: Run the container, request /health, prove the user is not root
+        run: |
+          docker run --rm -d -p 18080:8000 --name oap-backend-check oap-backend
+          # --retry-all-errors: the proxy accepts the port before uvicorn
+          # boots, so "empty reply" must be retried, not just refused ports
+          curl -fsS --retry 10 --retry-all-errors --retry-connrefused \
+            --retry-delay 1 http://localhost:18080/health
+          test "$(docker exec oap-backend-check id -u)" != "0"
+          docker rm -f oap-backend-check
