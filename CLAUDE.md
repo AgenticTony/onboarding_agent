@@ -8,7 +8,7 @@ Context and binding standards for every session that builds in this repository, 
 
 - **The owner** starts sessions, makes decisions and merges every pull request.
 - **The orchestrator session** (`AI Client Discovery Portal stack`) prepares each worktree and brief, reviews each session's local commit against its order and this document before anything is pushed, and sends work back until it meets the bar. It never merges.
-- **A work session** builds one work order, or one slice of one, in its own worktree and hands back a pull request and a completion report. It never merges and never pushes to `main`.
+- **A work session** builds one work order, or one slice of one, in its own worktree and hands back a pull request and a completion report. Work sessions run on the Sonnet model. A session never merges and never pushes to `main`.
 
 ## Read before you touch anything
 

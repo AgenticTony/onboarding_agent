@@ -104,6 +104,8 @@ One record per decision that shaped the product: what was decided, why, and what
 
 **Because.** The two are easy to confuse. One sees source code; the other sees client data.
 
+**Build model (decided 2026-12-13).** Work sessions build on the Sonnet model (`claude --model sonnet`), and the orchestrator session reviews their work. If WO-47 runs, the factory's own stack decides instead.
+
 **Consequences.** No credential of the runtime provider is ever present in a build or test environment. Tests use recorded responses; live calls are opt-in.
 
 ### ADR-008 — No copyleft dependency in a commercial product
