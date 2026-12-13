@@ -32,6 +32,7 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-024](#adr-024--official-documentation-before-code) | Documentation first | decided 2026-12-13 |
 | [ADR-025](#adr-025--the-knowledge-graph-is-local-and-maintained-by-the-orchestrator) | Knowledge graph | decided 2026-12-13 |
 | [ADR-026](#adr-026--application-settings-are-prefixed-and-boot-refuses-an-unknown-one) | Configuration | decided 2026-12-13 |
+| [ADR-027](#adr-027--frontend-tests-run-on-nodes-test-runner-through-tsx) | Frontend test runner | decided 2026-12-13 |
 
 ---
 
@@ -282,3 +283,13 @@ One record per decision that shaped the product: what was decided, why, and what
 **Because.** The plan first asked only that "unknown environment keys are refused". pydantic-settings does not do that for the process environment: its documentation says a variable that matches no field is ignored even with `extra="forbid"`, so a misspelled name silently leaves a default in use. A prefix is the only way to tell a misspelled setting from the system's own variables.
 
 **Consequences.** A typo in a deployment variable stops the application at boot instead of changing its behaviour quietly. Every setting named in a work order carries the prefix.
+
+### ADR-027 — Frontend tests run on Node's test runner through tsx
+
+**Status:** decided 2026-12-13.
+
+**Decision.** Frontend unit tests use Node's built-in `node:test` runner with `tsx` as the loader, run as `npm test`.
+
+**Because.** Node's own type stripping does not load `.tsx` files and ignores `tsconfig` path aliases, so with the runner alone no test could import a component, and half of the interface orders ask for rendered markup. `tsx` is one development dependency that removes both limits. A full test framework would add four or five dependencies for the same result.
+
+**Consequences.** Tests may import components and aliases. Anything that needs a document object model waits for WO-08, which adds `jsdom`.

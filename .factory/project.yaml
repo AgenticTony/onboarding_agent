@@ -40,7 +40,7 @@ commands:
   # backend/ (no pytest configuration file, so rootdir is backend/).
   test_ref: cd backend && r={ref} && PYTHONPATH=. .venv/bin/python -m pytest -q "${r#backend/}"
   extra:
-    frontend_unit: cd frontend && node --test "tests/**/*.test.ts"
+    frontend_unit: cd frontend && npm test
     lock_split: python3 backend/scripts/check_dev_lock.py
     queue_sync: python3 scripts/check_queue_sync.py
 

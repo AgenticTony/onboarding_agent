@@ -2,7 +2,7 @@
 
 The build plan for the AI Client Discovery Portal, written in the form the Software Factory consumes and in a form a person or an interactive session can build from: one work order per task, with checkable acceptance criteria, a declared file scope, risk flags and owner steps. The machine-readable copy is [`.factory/tasks.json`](.factory/tasks.json) and the project adapter is [`.factory/project.yaml`](.factory/project.yaml).
 
-**Stack:** Python 3.12 backend (FastAPI, SQLAlchemy, Alembic, pytest, ruff) in `backend/`; Next.js, React and TypeScript frontend (Node's test runner) in `frontend/`; PostgreSQL, Auth and Storage on Supabase; the model behind one adapter in `backend/app/llm/`; Render for the API, Vercel for the application, LiveKit Cloud for voice.
+**Stack:** Python 3.12 backend (FastAPI, SQLAlchemy, Alembic, pytest, ruff) in `backend/`; Next.js, React and TypeScript frontend (Node's built-in test runner, with `tsx` as its loader) in `frontend/`; PostgreSQL, Auth and Storage on Supabase; the model behind one adapter in `backend/app/llm/`; Render for the API, Vercel for the application, LiveKit Cloud for voice.
 
 **Status (2026-12-13):** planning complete, nothing built. Build orders are `not started`; WO-00 and WO-01 are `done` and the other owner orders are `pending`.
 
@@ -205,19 +205,19 @@ Owner steps (not buildable by a session):
 
 The Next.js shell every later screen is built on: TypeScript strict, Tailwind with design tokens, a few primitives, typed i18n from the first string, the Node test runner and the Vercel configuration with its function region pinned to Europe. Vercel runs functions in the USA by default, so the region is asserted by a test, not left to memory.
 
-**Read first (official documentation):** Next.js (nextjs.org): App Router layouts and pages, `next/font/local`, environment variables, `next.config.ts` · React (react.dev): client components · TypeScript (typescriptlang.org): `tsconfig` strictness options · Tailwind CSS (tailwindcss.com): v4 PostCSS setup · shadcn/ui (ui.shadcn.com) · ESLint (eslint.org) and `eslint-config-next` · Node.js (nodejs.org): `node:test`, TypeScript type stripping, npm `ci` and the lock file · Vercel (vercel.com): function regions, headers in `vercel.json`, plan limits
+**Read first (official documentation):** Next.js (nextjs.org): App Router layouts and pages, `next/font/local`, environment variables, `next.config.ts` · React (react.dev): client components · TypeScript (typescriptlang.org): `tsconfig` strictness options · Tailwind CSS (tailwindcss.com): v4 PostCSS setup · shadcn/ui (ui.shadcn.com) · ESLint (eslint.org) and `eslint-config-next` · Node.js (nodejs.org): `node:test`, TypeScript support and its limits, npm `ci` and the lock file · `tsx` (github.com) as the loader for tests · Vercel (vercel.com): function regions, headers in `vercel.json`, plan limits
 
 **Acceptance criteria** (command checks run from the repository root):
 
 - AC-1 A Next.js App Router application with TypeScript strict mode and Tailwind CSS renders a placeholder home page; `npm run build` succeeds with no network access beyond the npm registry (fonts are self-hosted or system stacks, never `next/font/google`). *(check: `cd frontend && PORTAL_API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build`)*
-- AC-2 Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour). *(check: `cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --test tests/wo03_shell.test.ts`)*
-- AC-3 `vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing. *(check: `cd frontend && node --test tests/wo03_vercel.test.ts`)*
-- AC-4 All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason). *(check: `cd frontend && node --test tests/wo03_i18n.test.ts`)*
-- AC-5 The frontend test runner is Node's built-in `node --test` over `tests/**/*.test.ts`, run as `npm test`; CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`. *(check: `cd frontend && npm test && test -f .github/workflows/frontend.yml`)*
+- AC-2 Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour). *(check: `cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --import tsx --test tests/wo03_shell.test.ts`)*
+- AC-3 `vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing. *(check: `cd frontend && node --import tsx --test tests/wo03_vercel.test.ts`)*
+- AC-4 All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason). *(check: `cd frontend && node --import tsx --test tests/wo03_i18n.test.ts`)*
+- AC-5 The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`. *(check: `cd frontend && npm test && test -f .github/workflows/frontend.yml`)*
 
 **Scope:** `frontend/src/app/layout.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/ui/**`, `frontend/src/i18n/**`, `frontend/src/lib/utils/**`, `frontend/src/public/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/tsconfig.json`, `frontend/eslint.config.mjs`, `frontend/postcss.config.mjs`, `frontend/next-env.d.ts`, `frontend/.env.example`, `frontend/.gitignore`, `frontend/README.md`, `.github/workflows/frontend.yml`, `vercel.json`
 
-**Dependencies added:** `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`
+**Dependencies added:** `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`, `npm:tsx`
 
 **Out of scope:**
 
@@ -369,12 +369,12 @@ The browser talks to one origin only. A route handler forwards same-origin `/api
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it). *(check: `cd frontend && node --test tests/wo08_session.test.ts`)*
-- AC-2 `/auth/callback` exchanges the `code` for a session and redirects only to a relative `next` path on the same origin; an absolute, protocol-relative or off-site `next` falls back to `/`. *(check: `cd frontend && node --test tests/wo08_callback.test.ts`)*
-- AC-3 The bridge forwards to the backend named by `PORTAL_API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy. *(check: `cd frontend && node --test tests/wo08_bridge.test.ts`)*
-- AC-4 The admin shell and the client shell gate on the server: no session redirects to `/login` or to the invitation sign-in, a session without membership gets a clear no-access page, and each shell has loading and error states. *(check: `cd frontend && node --test tests/wo08_shells.test.ts`)*
-- AC-5 Internal users sign in with a magic link; sign-out clears the session on the server and the cookie. Every call goes through one `apiFetch()` helper that adds the request id, maps backend errors to typed errors (401, 403, 409, 422, 429) and shows a message from the i18n dictionary. *(check: `cd frontend && node --test tests/wo08_apifetch.test.ts`)*
-- AC-6 Every state-changing bridge route requires the `Origin` header to equal the deployment origin; a missing or different origin on a POST is refused with 403. *(check: `cd frontend && node --test tests/wo08_origin.test.ts`)*
+- AC-1 Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it). *(check: `cd frontend && node --import tsx --test tests/wo08_session.test.ts`)*
+- AC-2 `/auth/callback` exchanges the `code` for a session and redirects only to a relative `next` path on the same origin; an absolute, protocol-relative or off-site `next` falls back to `/`. *(check: `cd frontend && node --import tsx --test tests/wo08_callback.test.ts`)*
+- AC-3 The bridge forwards to the backend named by `PORTAL_API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy. *(check: `cd frontend && node --import tsx --test tests/wo08_bridge.test.ts`)*
+- AC-4 The admin shell and the client shell gate on the server: no session redirects to `/login` or to the invitation sign-in, a session without membership gets a clear no-access page, and each shell has loading and error states. *(check: `cd frontend && node --import tsx --test tests/wo08_shells.test.ts`)*
+- AC-5 Internal users sign in with a magic link; sign-out clears the session on the server and the cookie. Every call goes through one `apiFetch()` helper that adds the request id, maps backend errors to typed errors (401, 403, 409, 422, 429) and shows a message from the i18n dictionary. *(check: `cd frontend && node --import tsx --test tests/wo08_apifetch.test.ts`)*
+- AC-6 Every state-changing bridge route requires the `Origin` header to equal the deployment origin; a missing or different origin on a POST is refused with 403. *(check: `cd frontend && node --import tsx --test tests/wo08_origin.test.ts`)*
 
 **Scope:** `frontend/src/lib/supabase/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/lib/utils/**`, `frontend/src/proxy.ts`, `frontend/src/app/auth/**`, `frontend/src/app/login/**`, `frontend/src/app/api/**`, `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/shell/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/.env.example`, `README.md`
 
@@ -404,11 +404,11 @@ The first screens an internal user sees: the project list, creating a client and
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The projects list shows every project of the organisation with status, client and last activity, and has designed empty, loading and error states; it is usable at 360 px and on desktop (component tests assert the rendered structure and the status-to-label mapping for every status). *(check: `cd frontend && node --test tests/wo09_projects.test.ts`)*
-- AC-2 Creating a client and a project uses validated forms whose schemas are shared with the tests; server errors render inline, a duplicate client name is surfaced, and the new project appears at the top of the list. *(check: `cd frontend && node --test tests/wo09_create.test.ts`)*
-- AC-3 The invitation dialog takes an email, a role and an expiry, calls the API once and shows the invitation link exactly once in a copyable field with a warning that it will not be shown again; closing the dialog clears the link from component state. *(check: `cd frontend && node --test tests/wo09_invite.test.ts`)*
-- AC-4 The invitations table lists each invitation with status (`pending`, `accepted`, `revoked`, `expired`) and lets an owner or admin revoke with a confirmation step; revoke is disabled for invitations that are already terminal. *(check: `cd frontend && node --test tests/wo09_revoke.test.ts`)*
-- AC-5 Accessibility: every form control has a programmatically associated label, errors are announced through `aria-live`, focus moves into a dialog on open and back to its trigger on close, and each screen's rendered markup passes axe-core with no serious or critical violation. *(check: `cd frontend && node --test tests/wo09_a11y.test.ts`)*
+- AC-1 The projects list shows every project of the organisation with status, client and last activity, and has designed empty, loading and error states; it is usable at 360 px and on desktop (component tests assert the rendered structure and the status-to-label mapping for every status). *(check: `cd frontend && node --import tsx --test tests/wo09_projects.test.ts`)*
+- AC-2 Creating a client and a project uses validated forms whose schemas are shared with the tests; server errors render inline, a duplicate client name is surfaced, and the new project appears at the top of the list. *(check: `cd frontend && node --import tsx --test tests/wo09_create.test.ts`)*
+- AC-3 The invitation dialog takes an email, a role and an expiry, calls the API once and shows the invitation link exactly once in a copyable field with a warning that it will not be shown again; closing the dialog clears the link from component state. *(check: `cd frontend && node --import tsx --test tests/wo09_invite.test.ts`)*
+- AC-4 The invitations table lists each invitation with status (`pending`, `accepted`, `revoked`, `expired`) and lets an owner or admin revoke with a confirmation step; revoke is disabled for invitations that are already terminal. *(check: `cd frontend && node --import tsx --test tests/wo09_revoke.test.ts`)*
+- AC-5 Accessibility: every form control has a programmatically associated label, errors are announced through `aria-live`, focus moves into a dialog on open and back to its trigger on close, and each screen's rendered markup passes axe-core with no serious or critical violation. *(check: `cd frontend && node --import tsx --test tests/wo09_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
 
@@ -434,12 +434,12 @@ The client's first five minutes. The invitation page says who is asking and what
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 `/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control. *(check: `cd frontend && node --test tests/wo10_invite.test.ts`)*
-- AC-2 Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time. *(check: `cd frontend && node --test tests/wo10_signin.test.ts`)*
-- AC-3 After sign-in the page calls the accept endpoint once, records consent through the consent endpoint and lands on `/p/{projectId}`; a refusal shows the generic refusal text and never reveals which condition failed. *(check: `cd frontend && node --test tests/wo10_accept.test.ts`)*
-- AC-4 The onboarding landing shows a welcome message, a plain-language explanation of the discovery process, an estimated duration derived from the number of uncovered essential areas, the progress summary, the privacy and recording statement and a visible text option; nothing is recorded or streamed before the client acts. *(check: `cd frontend && node --test tests/wo10_landing.test.ts`)*
-- AC-5 The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target). *(check: `cd frontend && node --test tests/wo10_referrer.test.ts`)*
-- AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --test tests/wo10_a11y.test.ts`)*
+- AC-1 `/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control. *(check: `cd frontend && node --import tsx --test tests/wo10_invite.test.ts`)*
+- AC-2 Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time. *(check: `cd frontend && node --import tsx --test tests/wo10_signin.test.ts`)*
+- AC-3 After sign-in the page calls the accept endpoint once, records consent through the consent endpoint and lands on `/p/{projectId}`; a refusal shows the generic refusal text and never reveals which condition failed. *(check: `cd frontend && node --import tsx --test tests/wo10_accept.test.ts`)*
+- AC-4 The onboarding landing shows a welcome message, a plain-language explanation of the discovery process, an estimated duration derived from the number of uncovered essential areas, the progress summary, the privacy and recording statement and a visible text option; nothing is recorded or streamed before the client acts. *(check: `cd frontend && node --import tsx --test tests/wo10_landing.test.ts`)*
+- AC-5 The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target). *(check: `cd frontend && node --import tsx --test tests/wo10_referrer.test.ts`)*
+- AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --import tsx --test tests/wo10_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -593,12 +593,12 @@ Where the client spends their time: a calm conversation with an honest progress 
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The interview page renders the transcript with distinct client and assistant messages, a composer, a send control and a stop control; while streaming, tokens appear as they arrive, the assistant region is a polite live region and reduced motion is honoured. *(check: `cd frontend && node --test tests/wo15_interview.test.ts`)*
-- AC-2 The progress panel shows the ten discovery areas with their state and an overall percentage derived from the coverage summary by a pure function tested for every state combination; it never shows more than 100 or an unknown area. *(check: `cd frontend && node --test tests/wo15_progress.test.ts`)*
-- AC-3 The server-sent-events client is a pure parser tested on split and coalesced chunks, multi-line data, comments and heartbeats; on a network error it reconnects with back-off, restores the transcript from the session endpoint and never duplicates a message. *(check: `cd frontend && node --test tests/wo15_sse.test.ts`)*
-- AC-4 Pause, leave and resume: leaving mid-interview loses nothing, pause shows a confirmation and a clear way back, and completion shows the summary and the unresolved list for confirmation before the interview ends. *(check: `cd frontend && node --test tests/wo15_resume.test.ts`)*
-- AC-5 Review and correct: each extracted requirement is listed with its evidence quote and a control that sends a correction with a reason; a rejected item leaves the summary. *(check: `cd frontend && node --test tests/wo15_correct.test.ts`)*
-- AC-6 Mobile and accessibility: the composer stays reachable on a 360 px viewport, the page passes axe-core with no serious or critical violation, every control is reachable by keyboard, and text is the default experience. *(check: `cd frontend && node --test tests/wo15_a11y.test.ts`)*
+- AC-1 The interview page renders the transcript with distinct client and assistant messages, a composer, a send control and a stop control; while streaming, tokens appear as they arrive, the assistant region is a polite live region and reduced motion is honoured. *(check: `cd frontend && node --import tsx --test tests/wo15_interview.test.ts`)*
+- AC-2 The progress panel shows the ten discovery areas with their state and an overall percentage derived from the coverage summary by a pure function tested for every state combination; it never shows more than 100 or an unknown area. *(check: `cd frontend && node --import tsx --test tests/wo15_progress.test.ts`)*
+- AC-3 The server-sent-events client is a pure parser tested on split and coalesced chunks, multi-line data, comments and heartbeats; on a network error it reconnects with back-off, restores the transcript from the session endpoint and never duplicates a message. *(check: `cd frontend && node --import tsx --test tests/wo15_sse.test.ts`)*
+- AC-4 Pause, leave and resume: leaving mid-interview loses nothing, pause shows a confirmation and a clear way back, and completion shows the summary and the unresolved list for confirmation before the interview ends. *(check: `cd frontend && node --import tsx --test tests/wo15_resume.test.ts`)*
+- AC-5 Review and correct: each extracted requirement is listed with its evidence quote and a control that sends a correction with a reason; a rejected item leaves the summary. *(check: `cd frontend && node --import tsx --test tests/wo15_correct.test.ts`)*
+- AC-6 Mobile and accessibility: the composer stays reachable on a 360 px viewport, the page passes axe-core with no serious or critical violation, every control is reachable by keyboard, and text is the default experience. *(check: `cd frontend && node --import tsx --test tests/wo15_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/p/**`, `frontend/src/components/interview/**`, `frontend/src/lib/sse/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -624,7 +624,7 @@ Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims ab
 - AC-4 Every upload lands under `quarantine/` for its organisation and project with document status `quarantined`; only a completed scan job promotes it to `clean/` with status `clean`. Quarantined, rejected and failed documents can be neither downloaded nor offered to the model.
 - AC-5 Downloads are short-lived signed URLs created on the server (five minutes) and served as attachments with `nosniff`; a project member can download only their own project's clean documents, an organisation member any of their organisation's.
 - AC-6 The storage client sits behind one interface with bounded timeouts and a stubbed transport in tests; an outage during upload or promotion leaves the document in a consistent status with a retryable job, never half-written.
-- AC-7 The client can upload several files and sees a status per file (uploading, scanning, ready, rejected with a reason); an interrupted upload offers a retry that never creates a second clean document. *(check: `cd frontend && node --test tests/wo16_uploads.test.ts`)*
+- AC-7 The client can upload several files and sees a status per file (uploading, scanning, ready, rejected with a reason); an interrupted upload offers a retry that never creates a second clean document. *(check: `cd frontend && node --import tsx --test tests/wo16_uploads.test.ts`)*
 
 **Scope:** `backend/app/documents/**`, `backend/app/api/v1/document*.py`, `backend/app/integrations/storage.py`, `backend/app/models/documents.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/p/**`, `frontend/src/components/uploads/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -740,10 +740,10 @@ WO-01 chose two languages on 2026-12-13, so this order is in M1. Interface copy 
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo20.py` (`test_ac_1` …); command checks run from the repository root):
 
-- AC-1 A complete Swedish dictionary with the same typed shape as English; the i18n completeness test fails on any missing or empty Swedish key, dropped interpolation argument or hard-coded English on the client and admin screens. *(check: `cd frontend && node --test tests/wo20_sv.test.ts`)*
+- AC-1 A complete Swedish dictionary with the same typed shape as English; the i18n completeness test fails on any missing or empty Swedish key, dropped interpolation argument or hard-coded English on the client and admin screens. *(check: `cd frontend && node --import tsx --test tests/wo20_sv.test.ts`)*
 - AC-2 Interview languages are a setting: Swedish enables a project set to Swedish to be interviewed in Swedish with English technical terms kept as the client said them, and a project language outside the setting is refused at creation.
 - AC-3 Prompt templates carry the language guidance, the prompt manifest is updated through the pin script and the pin test passes.
-- AC-4 Dates, numbers and currencies render with Swedish formats in the interface (pure formatter tests). *(check: `cd frontend && node --test tests/wo20_formats.test.ts`)*
+- AC-4 Dates, numbers and currencies render with Swedish formats in the interface (pure formatter tests). *(check: `cd frontend && node --import tsx --test tests/wo20_formats.test.ts`)*
 
 **Scope:** `frontend/src/app/**`, `frontend/src/components/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/llm/prompts/**`, `backend/app/discovery/languages.py`, `backend/app/core/config.py`, `backend/tests/**`
 
@@ -834,12 +834,12 @@ Where the organisation works a project: requirements with their evidence, findin
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The project workspace has tabs for Requirements, Findings, Documents, Conversation, PRD and Approvals, each with loading, empty and error states. *(check: `cd frontend && node --test tests/wo23_workspace.test.ts`)*
-- AC-2 The requirements editor edits statement, area, priority and status, offering only the legal next statuses; each requirement shows its status label, source and evidence quote with a link to the message or document; a failed save restores the previous value and explains why. *(check: `cd frontend && node --test tests/wo23_requirements.test.ts`)*
-- AC-3 Findings can be filtered by type and status and resolved, accepted or dismissed with a note; dismissing requires a note. *(check: `cd frontend && node --test tests/wo23_findings.test.ts`)*
-- AC-4 The PRD tab renders Markdown as sanitised React (a test renders `<script>` and an `onerror` attribute and asserts neither becomes markup), offers generate and regenerate, lists versions with hash and time, and shows the changed requirements between two versions. *(check: `cd frontend && node --test tests/wo23_prd.test.ts`)*
-- AC-5 The approvals tab offers internal approve or reject with a note and request for information with a message, and shows a status timeline (draft, internal review, client review, approved); the buttons follow the transitions the backend allows and are disabled otherwise. *(check: `cd frontend && node --test tests/wo23_approvals.test.ts`)*
-- AC-6 The documents tab lists every document with scan verdict, extraction state and a download action enabled only for clean documents; the conversation tab shows the transcript with speakers and timestamps and marks voice turns. *(check: `cd frontend && node --test tests/wo23_documents.test.ts`)*
+- AC-1 The project workspace has tabs for Requirements, Findings, Documents, Conversation, PRD and Approvals, each with loading, empty and error states. *(check: `cd frontend && node --import tsx --test tests/wo23_workspace.test.ts`)*
+- AC-2 The requirements editor edits statement, area, priority and status, offering only the legal next statuses; each requirement shows its status label, source and evidence quote with a link to the message or document; a failed save restores the previous value and explains why. *(check: `cd frontend && node --import tsx --test tests/wo23_requirements.test.ts`)*
+- AC-3 Findings can be filtered by type and status and resolved, accepted or dismissed with a note; dismissing requires a note. *(check: `cd frontend && node --import tsx --test tests/wo23_findings.test.ts`)*
+- AC-4 The PRD tab renders Markdown as sanitised React (a test renders `<script>` and an `onerror` attribute and asserts neither becomes markup), offers generate and regenerate, lists versions with hash and time, and shows the changed requirements between two versions. *(check: `cd frontend && node --import tsx --test tests/wo23_prd.test.ts`)*
+- AC-5 The approvals tab offers internal approve or reject with a note and request for information with a message, and shows a status timeline (draft, internal review, client review, approved); the buttons follow the transitions the backend allows and are disabled otherwise. *(check: `cd frontend && node --import tsx --test tests/wo23_approvals.test.ts`)*
+- AC-6 The documents tab lists every document with scan verdict, extraction state and a download action enabled only for clean documents; the conversation tab shows the transcript with speakers and timestamps and marks voice turns. *(check: `cd frontend && node --import tsx --test tests/wo23_documents.test.ts`)*
 
 **Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
 
@@ -861,12 +861,12 @@ The client's last look before development is authorised. The document is read-on
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The review page renders the PRD read-only with a visible status label on every requirement and a plain-language legend for confirmed, assumed and unresolved. *(check: `cd frontend && node --test tests/wo24_review.test.ts`)*
-- AC-2 Each assumption has confirm and reject controls with feedback; the outcome is recorded on the server and reflected on the page. *(check: `cd frontend && node --test tests/wo24_assumptions.test.ts`)*
-- AC-3 Request amendment lets the client pick a requirement and describe the change; the page then says the request is with the organisation and locks further edits for that version. *(check: `cd frontend && node --test tests/wo24_amend.test.ts`)*
-- AC-4 Approval is an explicit two-step action: a dialog lists the open items that will be recorded as exceptions, the client confirms, and the success state shows the version, the time and what happens next. *(check: `cd frontend && node --test tests/wo24_approve.test.ts`)*
-- AC-5 After approval the client can still request a change, which opens a new request without altering the approved version. *(check: `cd frontend && node --test tests/wo24_after.test.ts`)*
-- AC-6 The page passes axe-core, works at 360 px and on desktop, and the long document is navigable by its headings. *(check: `cd frontend && node --test tests/wo24_a11y.test.ts`)*
+- AC-1 The review page renders the PRD read-only with a visible status label on every requirement and a plain-language legend for confirmed, assumed and unresolved. *(check: `cd frontend && node --import tsx --test tests/wo24_review.test.ts`)*
+- AC-2 Each assumption has confirm and reject controls with feedback; the outcome is recorded on the server and reflected on the page. *(check: `cd frontend && node --import tsx --test tests/wo24_assumptions.test.ts`)*
+- AC-3 Request amendment lets the client pick a requirement and describe the change; the page then says the request is with the organisation and locks further edits for that version. *(check: `cd frontend && node --import tsx --test tests/wo24_amend.test.ts`)*
+- AC-4 Approval is an explicit two-step action: a dialog lists the open items that will be recorded as exceptions, the client confirms, and the success state shows the version, the time and what happens next. *(check: `cd frontend && node --import tsx --test tests/wo24_approve.test.ts`)*
+- AC-5 After approval the client can still request a change, which opens a new request without altering the approved version. *(check: `cd frontend && node --import tsx --test tests/wo24_after.test.ts`)*
+- AC-6 The page passes axe-core, works at 360 px and on desktop, and the long document is navigable by its headings. *(check: `cd frontend && node --import tsx --test tests/wo24_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/p/**`, `frontend/src/components/review/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -892,7 +892,7 @@ The deliverable: everything an approved project needs to start development, in o
 - AC-4 Requirement records map one-to-one onto the Software Factory task-record fields (`id`, `title`, `source`, `kind`, `priority`, `acceptance`, `risk`, `depends_on`); `candidate_work_orders` is an empty list with `status: not_generated` in this milestone.
 - AC-5 The ZIP export contains `manifest.json`, `prd.md`, `requirements.json`, evidence excerpts byte-equal to the stored quotes and a documents index; original files are included only on request, and by default the package carries no client contact details beyond an opaque identifier.
 - AC-6 `GET /api/v1/admin/projects/{id}/handover` (JSON) and `.../handover.zip` are restricted to organisation members and audited.
-- AC-7 The project workspace has a Handover tab that offers the JSON and ZIP downloads, disables both with the reason while no approved version exists, and downloads through the API bridge. *(check: `cd frontend && node --test tests/wo25_export.test.ts`)*
+- AC-7 The project workspace has a Handover tab that offers the JSON and ZIP downloads, disables both with the reason while no approved version exists, and downloads through the API bridge. *(check: `cd frontend && node --import tsx --test tests/wo25_export.test.ts`)*
 
 **Scope:** `docs/schemas/handover-package.schema.json`, `backend/app/handover/**`, `backend/app/models/handovers.py`, `backend/app/api/v1/handover*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -950,7 +950,7 @@ The controls the PRD asks for that no single feature owns: headers, request forg
 **Acceptance criteria** (contract tests in `backend/tests/test_wo27.py` (`test_ac_1` …); command checks run from the repository root):
 
 - AC-1 Every API response carries the baseline headers (a content security policy for the documented consumers, strict transport security, `X-Content-Type-Options: nosniff`, referrer policy and permissions policy), including error responses and unhandled exceptions; a sweep test requests every registered route with every method.
-- AC-2 Cross-site request forgery: every state-changing browser route under `/api/*` requires the `Origin` header to equal the deployment origin and a double-submit cookie token equal to the request header; a missing or mismatched value is 403 and changes nothing. *(check: `cd frontend && node --test tests/wo27_csrf.test.ts`)*
+- AC-2 Cross-site request forgery: every state-changing browser route under `/api/*` requires the `Origin` header to equal the deployment origin and a double-submit cookie token equal to the request header; a missing or mismatched value is 403 and changes nothing. *(check: `cd frontend && node --import tsx --test tests/wo27_csrf.test.ts`)*
 - AC-3 Rate limits live in the database and apply per source address to sign-in, invitation preview and acceptance, and per user to interview turns, uploads and generation; a limit answers 429 with `Retry-After`, is configurable per environment and behaves identically on SQLite and Postgres.
 - AC-4 Secrets and personal data never reach logs or error reports: a redaction filter covers email addresses, tokens, bearer headers and the invitation token; the Sentry integration ships with a scrubbing configuration; a canary test finds neither in captured logs or Sentry events.
 - AC-5 Production guards at boot: `PORTAL_ENV=production` refuses to start with `PORTAL_DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.
@@ -1012,7 +1012,7 @@ Enough to run it alone: structured logs with request ids, Sentry for errors and 
 - AC-4 `python -m app.worker` drains the queue as a standalone process and can run beside the API without double processing (a two-process test proves the lease); the ledger exposes model calls and cost estimates per project, purpose and day, and the queue its oldest waiting job and dead letters.
 - AC-5 Dead-lettered jobs can be inspected and re-queued through an admin endpoint with an audit event.
 - AC-6 `docs/RUNBOOK.md` covers queue backlog, provider outage or quota, budget exhausted, failed deployment, database restore from backup and revoking a client's access, and every command it names exists.
-- AC-7 The admin usage page shows model calls and cost estimates per project, purpose and day, and the queue's oldest waiting job and dead letters. *(check: `cd frontend && node --test tests/wo29_usage.test.ts`)*
+- AC-7 The admin usage page shows model calls and cost estimates per project, purpose and day, and the queue's oldest waiting job and dead letters. *(check: `cd frontend && node --import tsx --test tests/wo29_usage.test.ts`)*
 
 **Scope:** `backend/app/observability/**`, `backend/app/core/logging.py`, `backend/app/main.py`, `backend/app/jobs/**`, `backend/app/api/v1/health*.py`, `backend/app/api/v1/version*.py`, `backend/app/api/v1/admin_usage*.py`, `backend/app/api/v1/admin_job*.py`, `backend/app/models/ai_calls.py`, `backend/requirements*`, `backend/tests/**`, `frontend/instrumentation*.ts`, `frontend/sentry.*.config.ts`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `docs/RUNBOOK.md`
 
@@ -1263,11 +1263,11 @@ The voice controls the PRD lists, on the interview screen the client already kno
 
 **Acceptance criteria** (command checks run from the repository root; manual checks are owner steps below):
 
-- AC-1 Voice controls: start, end, mute, unmute, interrupt, and a clear listening, thinking or speaking indicator; a denied microphone permission explains how to fix it and leaves the text interview usable. *(check: `cd frontend && node --test tests/wo38_voice.test.ts`)*
-- AC-2 Before the first voice turn the client sees the recording and retention statement and gives voice consent; text remains available at every point. *(check: `cd frontend && node --test tests/wo38_consent.test.ts`)*
-- AC-3 Switching between voice and text inside one session keeps the transcript and the coverage; a dropped connection reconnects and restores the transcript. *(check: `cd frontend && node --test tests/wo38_switch.test.ts`)*
+- AC-1 Voice controls: start, end, mute, unmute, interrupt, and a clear listening, thinking or speaking indicator; a denied microphone permission explains how to fix it and leaves the text interview usable. *(check: `cd frontend && node --import tsx --test tests/wo38_voice.test.ts`)*
+- AC-2 Before the first voice turn the client sees the recording and retention statement and gives voice consent; text remains available at every point. *(check: `cd frontend && node --import tsx --test tests/wo38_consent.test.ts`)*
+- AC-3 Switching between voice and text inside one session keeps the transcript and the coverage; a dropped connection reconnects and restores the transcript. *(check: `cd frontend && node --import tsx --test tests/wo38_switch.test.ts`)*
 - AC-4 *(manual check)* Verified on desktop Chrome, desktop Safari, iOS Safari and Android Chrome: permission flow, mute, interruption and reconnect.
-- AC-5 The spoken conversation is captioned live and the controls pass axe-core. *(check: `cd frontend && node --test tests/wo38_a11y.test.ts`)*
+- AC-5 The spoken conversation is captioned live and the controls pass axe-core. *(check: `cd frontend && node --import tsx --test tests/wo38_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/p/**`, `frontend/src/components/voice/**`, `frontend/src/lib/livekit/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
 
@@ -1377,7 +1377,7 @@ The architecture goes through the same two approvals as the PRD, against the sam
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo43.py` (`test_ac_1` …); command checks run from the repository root):
 
-- AC-1 Internal review of the architecture: choose or switch the catalogue entry, edit the notes, regenerate, approve or reject with a note; every change is audited and versioned. *(check: `cd frontend && node --test tests/wo43_arch_review.test.ts`)*
+- AC-1 Internal review of the architecture: choose or switch the catalogue entry, edit the notes, regenerate, approve or reject with a note; every change is audited and versioned. *(check: `cd frontend && node --import tsx --test tests/wo43_arch_review.test.ts`)*
 - AC-2 The client sees a plain-language summary of the proposed architecture and approves it together with the PRD; the handover requires both documents approved for the same requirement snapshot.
 - AC-3 The handover package schema moves to `schema_version` 2 and carries the architecture document; version 1 packages remain valid and both are covered by tests.
 
@@ -1501,7 +1501,7 @@ The packages each order may add, by manifest. Names are the normalised registry 
 | # | Adds |
 |---|---|
 | WO-02 | `pypi:fastapi`, `pypi:uvicorn`, `pypi:pydantic`, `pypi:pydantic-settings`, `pypi:httpx`, `pypi:pytest`, `pypi:ruff` |
-| WO-03 | `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui` |
+| WO-03 | `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`, `npm:tsx` |
 | WO-04 | `pypi:sqlalchemy`, `pypi:alembic`, `pypi:psycopg`, `pypi:psycopg-binary` |
 | WO-05 | `pypi:pyjwt`, `pypi:cryptography` |
 | WO-06 | `pypi:email-validator` |

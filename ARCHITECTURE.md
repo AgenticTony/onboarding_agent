@@ -58,7 +58,7 @@ Five principles carry the design:
 | Scanning | Structural rules and YARA always; ClamAV when configured | Runs anywhere without another service | A scanning API: client documents would leave the product |
 | Observability | Sentry for errors, traces and logs; JSON logs to stdout | One tool the owner already runs | A separate OpenTelemetry backend |
 | Hosting | Vercel (application, `fra1`), Render (API, Frankfurt), Supabase (EU region) | Cheapest set that keeps compute and data in the EU | Azure: deferred by the owner for cost |
-| Tests | pytest on SQLite and Postgres; Node's test runner; Playwright | Three legs that each prove a different thing (§13) | A single leg: either slow or blind |
+| Tests | pytest on SQLite and Postgres; Node's built-in test runner with `tsx` as its loader; Playwright | Three legs that each prove a different thing (§13) | A single leg: either slow or blind |
 
 ---
 
@@ -352,6 +352,7 @@ Rules that keep the legs honest:
 - `conftest.py` is the only place the test database is chosen and refuses any database whose name does not end in `_test` or `_ci`.
 - Contract tests live in `backend/tests/test_woNN.py` and are written red first.
 - No test reaches a paid API. Live smoke and evaluation runs are opt-in behind environment flags.
+- Frontend tests run on Node's built-in runner with `tsx` as the loader. Node's own type stripping does not load `.tsx` files and ignores `tsconfig` path aliases (**checked** against its documentation on 2026-12-13), so without the loader no test could import a component (ADR-027).
 - Fixtures are invented. Nothing from a real client enters the repository.
 
 ---
