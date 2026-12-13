@@ -1,0 +1,49 @@
+name: frontend
+
+# Public repository: pull_request (never pull_request_target) so a fork's
+# code runs without access to repository secrets, and no secret is used
+# anywhere in this workflow. The token stays read-only.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    # A hung step must fail here, not at GitHub's job limit.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node 24 with the npm cache
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install exactly the lock file
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          PORTAL_API_BASE_URL: http://api.test
+          NEXT_TELEMETRY_DISABLED: "1"
