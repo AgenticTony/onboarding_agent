@@ -2,20 +2,20 @@
 
 The build plan for the AI Client Discovery Portal, written in the form the Software Factory consumes and in a form a person or an interactive session can build from: one work order per task, with checkable acceptance criteria, a declared file scope, risk flags and owner steps. The machine-readable copy is [`.factory/tasks.json`](.factory/tasks.json) and the project adapter is [`.factory/project.yaml`](.factory/project.yaml).
 
-**Stack:** Python 3.12 backend (FastAPI, SQLAlchemy, Alembic, pytest, ruff) in `backend/`; Next.js, React and TypeScript frontend (Node's test runner) in `frontend/`; PostgreSQL, Auth and Storage on Supabase; the model behind one adapter in `backend/app/llm/`; Render for the API, Vercel for the application, LiveKit Cloud for voice.
+**Stack:** Python 3.12 backend (FastAPI, SQLAlchemy, Alembic, pytest, ruff) in `backend/`; Next.js, React and TypeScript frontend (Node's built-in test runner, with `tsx` as its loader) in `frontend/`; PostgreSQL, Auth and Storage on Supabase; the model behind one adapter in `backend/app/llm/`; Render for the API, Vercel for the application, LiveKit Cloud for voice.
 
-**Status (2026-12-13):** planning complete, nothing built. Build orders are `not started`; WO-01 is `done` and the other owner orders are `pending`.
+**Status (2026-12-13):** planning complete, nothing built. Build orders are `not started`; WO-00 and WO-01 are `done` and the other owner orders are `pending`.
 
 ## How this build order is executed
 
 Owner decision of 2026-12-13: this project is not going through the Software Factory now, because the factory's implementor is being refactored (F-55) and that will take a while. The orders are written so that either path works.
 
-- **Interactive (the default).** One session builds one work order, or one slice of one, with the owner. The session reads the order here and the sections of `ARCHITECTURE.md` it names, writes the contract tests first, and proves every criterion before opening a pull request. `CLAUDE.md` holds the protocol.
+- **Interactive sessions in parallel (the default).** An orchestrator session gives each work order, or each slice of one, to its own session in its own worktree. The session reads the order's **Read first** line and that official documentation before any code, writes the contract tests first, and proves every criterion before opening a pull request. It hands the pull request back to the orchestrator, who reviews it against the order and sends it back until it meets the bar; the owner merges. `CLAUDE.md` holds the protocol and the next section the schedule.
 - **Through the factory.** When F-55 lands, the orders still open can run through it: the queue is in the factory's contract format, every build order declares its file scope and the dependencies it adds, and every acceptance criterion names a test, a command or an owner step. WO-47 is the owner's readiness list.
 
 **Bootstrap rule.** WO-02 to WO-08 are built interactively whichever path is chosen. They create the files the factory's gates protect (the test bootstrap, CI, the lock files, the project adapter), and a factory session cannot create those.
 
-**Contract hygiene.** An order is edited in two places in the same commit: its section here and its record in `.factory/tasks.json`. `scripts/check_queue_sync.py` fails when they disagree, and WO-02 wires it into CI.
+**Contract hygiene.** An order is edited in two places in the same commit: its section here and its record in `.factory/tasks.json`. `scripts/check_queue_sync.py` fails when they disagree, and WO-02 wires it into CI. The **Read first** line lives only here: it is guidance for a session, not part of the machine contract.
 
 ## Document ownership
 
@@ -48,10 +48,10 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 
 | # | Work order | Phase | Kind | Milestone | Depends on | Risk | Size | Status |
 |---|---|---|---|---|---|---|---|---|
-| **WO-00** | [Owner prerequisites](#wo-00--owner-prerequisites) | 0 | owner_only | — | — | — | S | pending |
+| **WO-00** | [Owner prerequisites](#wo-00--owner-prerequisites) | 0 | owner_only | — | — | — | S | done 2026-12-13 |
 | **WO-01** | [Decision: interface and interview languages for M1](#wo-01--decision-interface-and-interview-languages-for-m1) | 0 | owner_only | M1 | — | — | S | done 2026-12-13 |
 | **WO-02** | [Backend walking skeleton](#wo-02--backend-walking-skeleton) | 1 | build | M1 | WO-00 | privacy, new_dependency, deploy | M | not started |
-| **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-02 | new_dependency, deploy | M | not started |
+| **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | not started |
 | **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency | M | not started |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | not started |
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | not started |
@@ -97,9 +97,36 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-46** | [M3 close-out](#wo-46--m3-close-out) | 6 | owner_only | M3 | WO-45 | — | S | pending |
 | **WO-47** | [Factory readiness for the remaining work orders](#wo-47--factory-readiness-for-the-remaining-work-orders) | 6 | owner_only | — | — | — | S | pending |
 
-Order to build in: **WO-00 and WO-01 alongside WO-02 → WO-02 → WO-03 → WO-04 → WO-05 → WO-06 → WO-07 → WO-08 → WO-09 and WO-10 → WO-11 and WO-12 → WO-13 → WO-14 → WO-15 → WO-16 → WO-17 → WO-18 → WO-19 → WO-21 → WO-22 → WO-23 and WO-24 → WO-25 → WO-26 → WO-27 → WO-28 → WO-29 → WO-30 → WO-31 → WO-32 → WO-33 → WO-34.** WO-20 follows WO-15 when WO-01 chose two languages; WO-47 runs only on the factory path. The orders after "and" in that list do not depend on each other; run sessions one at a time on this repository, because two sessions at once sweep up or revert each other's files.
+The dependency chain decides the order, and sessions run it in parallel where the next section allows. WO-02 and WO-03 start together; everything else follows its dependencies. WO-47 runs only on the factory path.
 
 Foundations come first (WO-02 to WO-08) because every later screen and endpoint needs the shells, the two session factories and the API bridge, and because tenant isolation is decided there. The engine is built before the screens that use it (WO-11, WO-12, WO-13 before WO-14 and WO-15): the rules that keep the model from inventing requirements are plain code, tested without a model. Documents follow a working interview (WO-16 to WO-18): uploads are the largest surface a client can attack, and they are worth hardening once something exists that is worth attacking. The trust work (WO-26 to WO-30) audits features that must already exist and lands before any real client touches the product. Nothing reaches production before WO-30; preview deployments exist from WO-03.
+
+## Running orders in parallel
+
+Orders run at the same time when neither depends on the other. Each session works in its own worktree and branch, so two sessions never touch the same files. What can still collide is the merge into `main`: two orders that change the same dependency manifests never share a wave, and every session rebases onto `main` and re-runs everything before it hands back. The protocol, including what to do when a rebase brings a second migration head, is in `CLAUDE.md`.
+
+M1 is 46 build sessions. Run one after another they take 46 session-lengths; with two sessions at a time about 25; with three about 24. A third session therefore buys almost nothing: the rest is a chain, and the way to go faster is to split a long order, not to add sessions. The table is one valid schedule for three sessions, recomputed by the orchestrator as orders merge. Each row lists the orders that start at that point; the number in brackets is the order's build sessions.
+
+| Start | Orders beginning then |
+|---|---|
+| 1 | WO-02 [1], WO-03 [1] |
+| 2 | WO-04 [2] |
+| 3 | WO-05 [1], WO-11 [2] |
+| 4 | WO-06 [2] |
+| 5 | WO-08 [1], WO-12 [2], WO-07 [1] |
+| 6 | WO-09 [1], WO-10 [1] |
+| 7 | WO-13 [2], WO-16 [2], WO-26 [1] |
+| 8 | WO-17 [1], WO-14 [1], WO-27 [3] |
+| 9 | WO-18 [3], WO-15 [1] |
+| 10 | WO-28 [1] |
+| 11 | WO-20 [1] |
+| 12 | WO-19 [1], WO-29 [1] |
+| 13 | WO-21 [1], WO-30 [1] |
+| 14 | WO-22 [3], WO-32 [1] |
+| 15 | WO-23 [1], WO-24 [1] |
+| 16 | WO-25 [1] |
+| 17 | WO-31 [3], WO-33 [1] |
+
 
 ---
 
@@ -111,7 +138,9 @@ Nothing here is built by a session. WO-00 is the only order the first build wait
 
 **Kind:** owner_only · **Milestone:** — · **Depends on:** — · **Risk:** — · **Size:** S
 
-Nothing here is buildable by a session. The repository `AgenticTony/onboarding_agent` exists, is public, and `repo.remote` in `.factory/project.yaml` points at it. One setting is still the owner's to switch on, and the first build order waits for it.
+Done on 2026-12-13. The repository `AgenticTony/onboarding_agent` exists, is public, and its `main` branch is protected. The required CI checks are added by WO-02's owner step once the workflow exists.
+
+**Read first (official documentation):** GitHub Docs (docs.github.com): about protected branches; managing a branch protection rule
 
 Owner steps (not buildable by a session):
 
@@ -122,6 +151,8 @@ Owner steps (not buildable by a session):
 **Kind:** owner_only · **Milestone:** M1 · **Depends on:** — · **Risk:** — · **Size:** S
 
 Decided on 2026-12-13: English and Swedish, for the interface and the interview (ADR-015). Both steps below are done and the order is kept for the record. On the factory path, tick it with `factory tick WO-01 1 2 --evidence "owner decision 2026-12-13"` so that WO-20, WO-32 and WO-39 unblock.
+
+**Read first (official documentation):** nothing beyond this repository's own documents
 
 Owner steps (not buildable by a session):
 
@@ -141,13 +172,17 @@ What every screen and endpoint stands on: two walking skeletons, the database wi
 
 A deployable backend with one route, before any business logic: app factory, typed settings, JSON errors, request ids, test bootstrap, lock files, Dockerfile and the CI workflow with every job the milestone will use. This order and WO-03 to WO-08 create the protected infrastructure later sessions rely on (conftest, CI, locks), so they are built interactively, never by a factory session.
 
+- **One owner for every setting.** `PORTAL_*` names belong to the application. Variables owned by other tools keep their names (`ANTHROPIC_API_KEY`, `SENTRY_DSN`, `RENDER_GIT_BRANCH`, `NEXT_TELEMETRY_DISABLED`): the application never renames them and never defines them under the prefix.
+
+**Read first (official documentation):** FastAPI (fastapi.tiangolo.com): application factory, `APIRouter`, lifespan, exception handlers · Starlette (starlette.dev): middleware and `BaseHTTPMiddleware` · pydantic-settings (docs.pydantic.dev): settings sources, extra keys, the page on unknown environment variables · pytest (docs.pytest.org): conftest fixtures, collection hooks · ruff (docs.astral.sh): configuration · pip (pip.pypa.io): requirements files and locks · Docker (docs.docker.com): Python image guide, non-root `USER` · GitHub Actions (docs.github.com): service containers, Docker build jobs
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo02.py` (`test_ac_1` …)):
 
 - AC-1 The application is created by a factory function with no database and no network dependency: `GET /health` answers 200 with `{"status":"ok"}`; an unknown route and a route that raises both answer JSON without a stack trace, and every response carries `X-Request-Id`.
-- AC-2 Configuration is read through one typed `Settings` class (pydantic-settings): unknown environment keys are refused, required values are validated at import when `ENV=production`, and a source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.
+- AC-2 Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`. A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.
 - AC-3 Dependencies are pinned in three files: `requirements.txt` (direct, ranged), `requirements.lock` (production pins) and `requirements.dev.lock` (production pins plus pytest and ruff). `backend/scripts/check_dev_lock.py` fails when the dev lock is not a version-identical superset of the production lock or when pytest or ruff appears in the production lock.
-- AC-4 The deployment contract is pinned by a source-level test: the Dockerfile uses `python:3.12-slim`, installs only the production lock and ends with a non-root `USER`; the CI workflow has a backend job that runs ruff and the whole suite on both SQLite and a Postgres service, and a docker job that builds the image and requests `/health` (WO-03 adds the frontend job).
-- AC-5 The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.
+- AC-4 The deployment contract is pinned by a source-level test: the Dockerfile uses `python:3.12-slim`, installs only the production lock and ends with a non-root `USER`; the CI workflow has a backend job that runs ruff and the whole suite on both SQLite and a Postgres service, and a docker job that builds the image and requests `/health`. The frontend job is not in this file: WO-03 ships its own workflow, so the two orders never edit the same file.
+- AC-5 The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `PORTAL_ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.
 - AC-6 Logging is configured once at boot as JSON to stdout with a request id on every line; in tests logging goes to a capture handler.
 
 **Scope:** `backend/app/main.py`, `backend/app/core/config.py`, `backend/app/core/logging.py`, `backend/app/api/*.py`, `backend/tests/**`, `backend/scripts/**`, `backend/ruff.toml`, `backend/requirements*`, `backend/Dockerfile`, `backend/.dockerignore`, `.github/workflows/ci.yml`, `.gitignore`, `.dockerignore`, `README.md`, `.factory/baselines.json`
@@ -166,21 +201,23 @@ Owner steps (not buildable by a session):
 
 ### WO-03 — Frontend walking skeleton
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-02 · **Risk:** `new_dependency`, `deploy` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-00 · **Risk:** `new_dependency`, `deploy` · **Size:** M
 
 The Next.js shell every later screen is built on: TypeScript strict, Tailwind with design tokens, a few primitives, typed i18n from the first string, the Node test runner and the Vercel configuration with its function region pinned to Europe. Vercel runs functions in the USA by default, so the region is asserted by a test, not left to memory.
 
+**Read first (official documentation):** Next.js (nextjs.org): App Router layouts and pages, `next/font/local`, environment variables, `next.config.ts` · React (react.dev): client components · TypeScript (typescriptlang.org): `tsconfig` strictness options · Tailwind CSS (tailwindcss.com): v4 PostCSS setup · shadcn/ui (ui.shadcn.com) · ESLint (eslint.org) and `eslint-config-next` · Node.js (nodejs.org): `node:test`, TypeScript support and its limits, npm `ci` and the lock file · `tsx` (github.com) as the loader for tests · Vercel (vercel.com): function regions, headers in `vercel.json`, plan limits
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 A Next.js App Router application with TypeScript strict mode and Tailwind CSS renders a placeholder home page; `npm run build` succeeds with no network access beyond the npm registry (fonts are self-hosted or system stacks, never `next/font/google`). *(check: `cd frontend && API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build`)*
-- AC-2 Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour). *(check: `cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --test tests/wo03_shell.test.ts`)*
-- AC-3 `vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing. *(check: `cd frontend && node --test tests/wo03_vercel.test.ts`)*
-- AC-4 All user-facing copy goes through one typed i18n module (`en` dictionary, `useT()` hook, interpolation helpers); a test walks the dictionary and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason). *(check: `cd frontend && node --test tests/wo03_i18n.test.ts`)*
-- AC-5 The frontend test runner is Node's built-in `node --test` over `tests/**/*.test.ts`, run as `npm test`; CI has a frontend job that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`. *(check: `cd frontend && npm test`)*
+- AC-1 A Next.js App Router application with TypeScript strict mode and Tailwind CSS renders a placeholder home page; `npm run build` succeeds with no network access beyond the npm registry (fonts are self-hosted or system stacks, never `next/font/google`). *(check: `cd frontend && PORTAL_API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build`)*
+- AC-2 Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour). *(check: `cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --import tsx --test tests/wo03_shell.test.ts`)*
+- AC-3 `vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing. *(check: `cd frontend && node --import tsx --test tests/wo03_vercel.test.ts`)*
+- AC-4 All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason). *(check: `cd frontend && node --import tsx --test tests/wo03_i18n.test.ts`)*
+- AC-5 The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`. *(check: `cd frontend && npm test && test -f .github/workflows/frontend.yml`)*
 
-**Scope:** `frontend/src/app/layout.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/ui/**`, `frontend/src/i18n/**`, `frontend/src/lib/utils/**`, `frontend/src/public/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/tsconfig.json`, `frontend/eslint.config.mjs`, `frontend/postcss.config.mjs`, `frontend/next-env.d.ts`, `frontend/.env.example`, `frontend/.gitignore`, `frontend/README.md`, `.github/workflows/ci.yml`, `vercel.json`
+**Scope:** `frontend/src/app/layout.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/ui/**`, `frontend/src/i18n/**`, `frontend/src/lib/utils/**`, `frontend/src/public/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/tsconfig.json`, `frontend/eslint.config.mjs`, `frontend/postcss.config.mjs`, `frontend/next-env.d.ts`, `frontend/.env.example`, `frontend/.gitignore`, `frontend/README.md`, `.github/workflows/frontend.yml`, `vercel.json`
 
-**Dependencies added:** `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`
+**Dependencies added:** `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`, `npm:tsx`
 
 **Out of scope:**
 
@@ -202,11 +239,13 @@ Tenant isolation is the property the product must never lose, so it is enforced 
 - **Two session factories, no third.** `RequestSessionLocal` for the request path, `SessionLocal` for jobs, boot and scripts.
 - **No Data API.** The frontend never queries PostgREST; `anon` is granted nothing and the public schema is not exposed through the Data API.
 
+**Read first (official documentation):** SQLAlchemy 2.0 (docs.sqlalchemy.org): declarative base, `sessionmaker`, events · Alembic (alembic.sqlalchemy.org): revisions, upgrade and downgrade, single head · PostgreSQL (postgresql.org): row-level security, `CREATE POLICY`, `FORCE ROW LEVEL SECURITY`, roles and grants, `SET LOCAL` · psycopg 3 (psycopg.org) · Supabase (supabase.com): row-level security guide, exposing tables through the Data API, the local CLI
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo04.py` (`test_ac_1` …)):
 
 - AC-1 The tenancy model is explicit: one base model with a non-null `organisation_id` and an index that every tenant table inherits; a test walks the ORM metadata and fails for any table outside the published allowlist (`alembic_version`) that lacks the column, and asserts every tenant table is enabled and forced under row-level security in the policy source.
 - AC-2 A request session is opened only with a verified principal and sets, inside the same transaction, role `authenticated` and the principal's subject; without a principal it sets no subject, so policies match nothing. A source-level test proves the request factory is the only place the subject claim is written.
-- AC-3 Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.
+- AC-3 Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.
 - AC-4 Postgres-only trap test: with two organisations seeded through the service session, an unscoped `SELECT` on every tenant table through a request session returns only the principal's organisation's rows, and zero rows without a principal. Revert-checked: removing the claim propagation makes the test fail.
 - AC-5 Postgres-only: a project member sees rows of their own project only, never another project of the same organisation, and can never read invitations, organisation members or audit events; an organisation member sees every row of their organisation and no row of another.
 - AC-6 Migrations run from an empty database to head and back to base on Postgres and SQLite, and the chain has exactly one head. Every migration that creates a tenant table applies the policy package, so a test that steps through each migration on Postgres finds row-level security enabled on every tenant table at every step.
@@ -234,9 +273,11 @@ Tenant isolation is the property the product must never lose, so it is enforced 
 
 Supabase Auth owns identities; the API verifies its access tokens and resolves the caller to a membership row. Identity is taken from the verified token and from the database, never from a header, a cookie or an editable claim, and the resolved principal is what row-level security reads.
 
+**Read first (official documentation):** Supabase (supabase.com): Auth JSON web tokens, the JWKS endpoint, signing algorithms · PyJWT (pyjwt.readthedocs.io): JWKS client, audience and issuer validation, allowed algorithms · FastAPI (fastapi.tiangolo.com): dependencies, security utilities · OWASP (owasp.org): JSON web token weaknesses
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo05.py` (`test_ac_1` …)):
 
-- AC-1 Access tokens are verified, never merely decoded: signature against the project's JWKS (fetched over HTTPS from `SUPABASE_URL`, cached, key id pinned), an issuer belonging to the configured Supabase project and the audience Supabase signs for its access tokens (confirmed against a real token at build time). Tests mint tokens with a test key pair and a stubbed JWKS fetch, and prove that an expired token, a wrong issuer, a wrong audience, a wrong key, `alg=none` and an algorithm-confusion token are each rejected with 401.
+- AC-1 Access tokens are verified, never merely decoded: signature against the project's JWKS (fetched over HTTPS from `PORTAL_SUPABASE_URL`, cached, key id pinned), an issuer belonging to the configured Supabase project and the audience Supabase signs for its access tokens (confirmed against a real token at build time). Tests mint tokens with a test key pair and a stubbed JWKS fetch, and prove that an expired token, a wrong issuer, a wrong audience, a wrong key, `alg=none` and an algorithm-confusion token are each rejected with 401.
 - AC-2 A verified token resolves to a principal from membership rows, never from token claims: an organisation principal for an active organisation member, a project principal for an active project member. A valid token with no active membership is 403 `not_a_member`; a suspended member counts as no membership.
 - AC-3 The dependencies `require_org_member(*roles)`, `require_org_admin` and `require_project_member(project_id)` fail closed: no or invalid token gives 401 with `WWW-Authenticate: Bearer`; an insufficient role gives 403; a project outside the caller's membership gives 404 so that ids are not enumerable. One test per branch.
 - AC-4 No route takes identity from a header, a cookie or a body: a source-level test fails if any route reads a user identifier from anywhere but the principal dependency, and a request carrying forged `X-User-Id` or `X-Organisation-Id` headers is ignored.
@@ -258,6 +299,8 @@ Supabase Auth owns identities; the API verifies its access tokens and resolves t
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-05 · **Risk:** `auth`, `external_service`, `privacy`, `rls`, `migration`, `new_dependency` · **Size:** M
 
 The internal surface the dashboard is built on: who belongs to the organisation, which clients and projects exist, and the invitation that lets one client into one project. An invitation is a 32-byte random secret stored only as a hash; the URL is shown once and can never be recovered or listed.
+
+**Read first (official documentation):** FastAPI (fastapi.tiangolo.com): request bodies, response models, status codes · pydantic (docs.pydantic.dev): strict mode, extra fields, `EmailStr` · Supabase (supabase.com): the Admin API for users · Python (docs.python.org): `secrets`, `hashlib` · RFC 9110 (rfc-editor.org): status codes
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo06.py` (`test_ac_1` …)):
 
@@ -288,6 +331,8 @@ The internal surface the dashboard is built on: who belongs to the organisation,
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-06 · **Risk:** `auth`, `privacy`, `rls`, `migration` · **Size:** M
 
 The moment a stranger becomes a client. The link proves nothing on its own: the client must sign in with the email the invitation names, the API confirms that mailbox with Supabase, and only then is a membership written. Every refusal looks the same from the outside.
+
+**Read first (official documentation):** Supabase (supabase.com): sign in with email OTP and magic link, the PKCE flow, email templates, auth rate limits, the Admin API for users · RFC 9110 and RFC 6585 (rfc-editor.org): 403, 429, `Retry-After`
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo07.py` (`test_ac_1` …)):
 
@@ -320,14 +365,16 @@ The browser talks to one origin only. A route handler forwards same-origin `/api
 - **Bridge.** One catch-all route under `/api/[...path]` with a path and method allowlist, the backend address from a server-only setting, response bodies streamed through.
 - **Shells.** An admin layout and a client layout, both gated on the server.
 
+**Read first (official documentation):** `@supabase/ssr` and `supabase-js` (supabase.com): the Next.js guide, cookies, PKCE, code exchange · Next.js (nextjs.org): route handlers, streaming responses, cookies, redirects · React Hook Form (react-hook-form.com) · Zod (zod.dev) · jsdom (github.com) · OWASP (owasp.org): cross-site request forgery prevention · Vercel (vercel.com): function duration limits and regions
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it). *(check: `cd frontend && node --test tests/wo08_session.test.ts`)*
-- AC-2 `/auth/callback` exchanges the `code` for a session and redirects only to a relative `next` path on the same origin; an absolute, protocol-relative or off-site `next` falls back to `/`. *(check: `cd frontend && node --test tests/wo08_callback.test.ts`)*
-- AC-3 The bridge forwards to the backend named by `API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy. *(check: `cd frontend && node --test tests/wo08_bridge.test.ts`)*
-- AC-4 The admin shell and the client shell gate on the server: no session redirects to `/login` or to the invitation sign-in, a session without membership gets a clear no-access page, and each shell has loading and error states. *(check: `cd frontend && node --test tests/wo08_shells.test.ts`)*
-- AC-5 Internal users sign in with a magic link; sign-out clears the session on the server and the cookie. Every call goes through one `apiFetch()` helper that adds the request id, maps backend errors to typed errors (401, 403, 409, 422, 429) and shows a message from the i18n dictionary. *(check: `cd frontend && node --test tests/wo08_apifetch.test.ts`)*
-- AC-6 Every state-changing bridge route requires the `Origin` header to equal the deployment origin; a missing or different origin on a POST is refused with 403. *(check: `cd frontend && node --test tests/wo08_origin.test.ts`)*
+- AC-1 Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it). *(check: `cd frontend && node --import tsx --test tests/wo08_session.test.ts`)*
+- AC-2 `/auth/callback` exchanges the `code` for a session and redirects only to a relative `next` path on the same origin; an absolute, protocol-relative or off-site `next` falls back to `/`. *(check: `cd frontend && node --import tsx --test tests/wo08_callback.test.ts`)*
+- AC-3 The bridge forwards to the backend named by `PORTAL_API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy. *(check: `cd frontend && node --import tsx --test tests/wo08_bridge.test.ts`)*
+- AC-4 The admin shell and the client shell gate on the server: no session redirects to `/login` or to the invitation sign-in, a session without membership gets a clear no-access page, and each shell has loading and error states. *(check: `cd frontend && node --import tsx --test tests/wo08_shells.test.ts`)*
+- AC-5 Internal users sign in with a magic link; sign-out clears the session on the server and the cookie. Every call goes through one `apiFetch()` helper that adds the request id, maps backend errors to typed errors (401, 403, 409, 422, 429) and shows a message from the i18n dictionary. *(check: `cd frontend && node --import tsx --test tests/wo08_apifetch.test.ts`)*
+- AC-6 Every state-changing bridge route requires the `Origin` header to equal the deployment origin; a missing or different origin on a POST is refused with 403. *(check: `cd frontend && node --import tsx --test tests/wo08_origin.test.ts`)*
 
 **Scope:** `frontend/src/lib/supabase/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/lib/utils/**`, `frontend/src/proxy.ts`, `frontend/src/app/auth/**`, `frontend/src/app/login/**`, `frontend/src/app/api/**`, `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/shell/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/.env.example`, `README.md`
 
@@ -353,13 +400,15 @@ The client's journey: the invitation, the landing page, the discovery engine and
 
 The first screens an internal user sees: the project list, creating a client and a project, and issuing the one link a client needs. The link is the only secret in the product that is shown to a person, so it is shown once and cleared when the dialog closes.
 
+**Read first (official documentation):** React (react.dev): controlled forms, lists and keys · shadcn/ui (ui.shadcn.com): Dialog, Table, Select · Radix UI (radix-ui.com): Dialog focus management · axe-core (github.com): rule descriptions · WAI-ARIA Authoring Practices (w3.org): modal dialog, labels · React Hook Form (react-hook-form.com) · Zod (zod.dev)
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The projects list shows every project of the organisation with status, client and last activity, and has designed empty, loading and error states; it is usable at 360 px and on desktop (component tests assert the rendered structure and the status-to-label mapping for every status). *(check: `cd frontend && node --test tests/wo09_projects.test.ts`)*
-- AC-2 Creating a client and a project uses validated forms whose schemas are shared with the tests; server errors render inline, a duplicate client name is surfaced, and the new project appears at the top of the list. *(check: `cd frontend && node --test tests/wo09_create.test.ts`)*
-- AC-3 The invitation dialog takes an email, a role and an expiry, calls the API once and shows the invitation link exactly once in a copyable field with a warning that it will not be shown again; closing the dialog clears the link from component state. *(check: `cd frontend && node --test tests/wo09_invite.test.ts`)*
-- AC-4 The invitations table lists each invitation with status (`pending`, `accepted`, `revoked`, `expired`) and lets an owner or admin revoke with a confirmation step; revoke is disabled for invitations that are already terminal. *(check: `cd frontend && node --test tests/wo09_revoke.test.ts`)*
-- AC-5 Accessibility: every form control has a programmatically associated label, errors are announced through `aria-live`, focus moves into a dialog on open and back to its trigger on close, and each screen's rendered markup passes axe-core with no serious or critical violation. *(check: `cd frontend && node --test tests/wo09_a11y.test.ts`)*
+- AC-1 The projects list shows every project of the organisation with status, client and last activity, and has designed empty, loading and error states; it is usable at 360 px and on desktop (component tests assert the rendered structure and the status-to-label mapping for every status). *(check: `cd frontend && node --import tsx --test tests/wo09_projects.test.ts`)*
+- AC-2 Creating a client and a project uses validated forms whose schemas are shared with the tests; server errors render inline, a duplicate client name is surfaced, and the new project appears at the top of the list. *(check: `cd frontend && node --import tsx --test tests/wo09_create.test.ts`)*
+- AC-3 The invitation dialog takes an email, a role and an expiry, calls the API once and shows the invitation link exactly once in a copyable field with a warning that it will not be shown again; closing the dialog clears the link from component state. *(check: `cd frontend && node --import tsx --test tests/wo09_invite.test.ts`)*
+- AC-4 The invitations table lists each invitation with status (`pending`, `accepted`, `revoked`, `expired`) and lets an owner or admin revoke with a confirmation step; revoke is disabled for invitations that are already terminal. *(check: `cd frontend && node --import tsx --test tests/wo09_revoke.test.ts`)*
+- AC-5 Accessibility: every form control has a programmatically associated label, errors are announced through `aria-live`, focus moves into a dialog on open and back to its trigger on close, and each screen's rendered markup passes axe-core with no serious or critical violation. *(check: `cd frontend && node --import tsx --test tests/wo09_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
 
@@ -381,14 +430,16 @@ Owner steps (not buildable by a session):
 
 The client's first five minutes. The invitation page says who is asking and what will happen, gets consent, and signs the client in with a code sent to the invited address; the landing page then explains the interview before anything is recorded or sent.
 
+**Read first (official documentation):** Supabase (supabase.com): sign in with email OTP and magic link, `verifyOtp`, the confirm route, email templates · Next.js (nextjs.org): route metadata, redirects · HTML (developer.mozilla.org): `referrerpolicy`, `autocomplete` values · WAI-ARIA Authoring Practices (w3.org)
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 `/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control. *(check: `cd frontend && node --test tests/wo10_invite.test.ts`)*
-- AC-2 Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time. *(check: `cd frontend && node --test tests/wo10_signin.test.ts`)*
-- AC-3 After sign-in the page calls the accept endpoint once, records consent through the consent endpoint and lands on `/p/{projectId}`; a refusal shows the generic refusal text and never reveals which condition failed. *(check: `cd frontend && node --test tests/wo10_accept.test.ts`)*
-- AC-4 The onboarding landing shows a welcome message, a plain-language explanation of the discovery process, an estimated duration derived from the number of uncovered essential areas, the progress summary, the privacy and recording statement and a visible text option; nothing is recorded or streamed before the client acts. *(check: `cd frontend && node --test tests/wo10_landing.test.ts`)*
-- AC-5 The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target). *(check: `cd frontend && node --test tests/wo10_referrer.test.ts`)*
-- AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --test tests/wo10_a11y.test.ts`)*
+- AC-1 `/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control. *(check: `cd frontend && node --import tsx --test tests/wo10_invite.test.ts`)*
+- AC-2 Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time. *(check: `cd frontend && node --import tsx --test tests/wo10_signin.test.ts`)*
+- AC-3 After sign-in the page calls the accept endpoint once, records consent through the consent endpoint and lands on `/p/{projectId}`; a refusal shows the generic refusal text and never reveals which condition failed. *(check: `cd frontend && node --import tsx --test tests/wo10_accept.test.ts`)*
+- AC-4 The onboarding landing shows a welcome message, a plain-language explanation of the discovery process, an estimated duration derived from the number of uncovered essential areas, the progress summary, the privacy and recording statement and a visible text option; nothing is recorded or streamed before the client acts. *(check: `cd frontend && node --import tsx --test tests/wo10_landing.test.ts`)*
+- AC-5 The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target). *(check: `cd frontend && node --import tsx --test tests/wo10_referrer.test.ts`)*
+- AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --import tsx --test tests/wo10_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -410,6 +461,8 @@ The part of the engine that holds no model and no database: what must be discove
 
 - **Framework as code.** `backend/app/discovery/framework/v1.py`: ten areas, named slots, each essential or optional. A released version is immutable; a change is a new version, and every coverage snapshot names the version it was computed with.
 - **Statuses.** The six of PRD §4.2 with a closed transition table.
+
+**Read first (official documentation):** pydantic (docs.pydantic.dev): models and validation · Python (docs.python.org): `enum`, `dataclasses` · pytest (docs.pytest.org): parametrize · PostgreSQL (postgresql.org): policies with joins to membership tables
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo11.py` (`test_ac_1` …)):
 
@@ -442,14 +495,16 @@ One door to the language model. Every call names why it is being made, which mod
 - **Default model.** `claude-opus-5-5` for every purpose unless the owner overrides one through settings. A cheaper model is the owner's decision, made on numbers from WO-32.
 - **Hermetic tests.** Recorded SDK-shaped responses with the transport stubbed; the live smoke test is opt-in and never runs in CI.
 
+**Read first (official documentation):** Anthropic (platform.claude.com): the Messages API, structured outputs, effort, fallbacks, streaming, errors and rate limits, `inference_geo`, API and data retention · the Anthropic Python SDK (github.com and platform.claude.com)
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo12.py` (`test_ac_1` …); manual checks are owner steps below):
 
-- AC-1 One `LLMClient` protocol with two implementations behind a registry chosen by `LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.
+- AC-1 One `LLMClient` protocol with two implementations behind a registry chosen by `PORTAL_LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.
 - AC-2 Every call names a purpose from a closed registry (interview reply, extraction, gap analysis, follow-up generation, complexity assessment, PRD narrative, document grounding, image description); each purpose pins its model, effort, output schema and token budget in one table.
 - AC-3 Structured output is validated before use: a response that does not parse against the purpose's schema is a typed error that callers handle; it is never partially applied, silently repaired or logged with its content. Timeouts, 429 and 5xx get bounded retries with back-off that honours `Retry-After`, and a refusal stop reason is its own outcome.
 - AC-4 Prompt templates are files with a content hash; every `ai_calls` row stores provider, model, purpose, prompt version, token counts, latency and outcome but no prompt or response content. `backend/tests/test_llm_prompt_pins.py` compares the templates with the committed manifest and fails on a silent prompt edit.
 - AC-5 Spend guards: each organisation has a monthly token and cost budget; when the ledger's month total reaches it, calls fail with a typed `budget_exhausted` error before any request is sent, and a process-wide gate caps calls in flight with reserved slots for interactive purposes.
-- AC-6 Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `RUN_LLM_SMOKE=1` is skipped by default.
+- AC-6 Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `PORTAL_RUN_LLM_SMOKE=1` is skipped by default.
 - AC-7 *(manual check)* Set a monthly spend limit on the Anthropic workspace and keep the key only in the local environment file and the deployment's secret store.
 
 **Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`
@@ -477,10 +532,12 @@ Owner steps (not buildable by a session):
 
 How what the client says becomes requirement records without anything being invented. After each turn a background job reads the new messages, asks the model for candidates, and then checks every item against the source: a quote that is not in the message does not exist. The model proposes; the rules decide the status.
 
+**Read first (official documentation):** PostgreSQL (postgresql.org): `FOR UPDATE SKIP LOCKED`, advisory locks · SQLAlchemy (docs.sqlalchemy.org): `with_for_update`, session boundaries · SQLite (sqlite.org): locking and unsupported statements · Anthropic (platform.claude.com): structured outputs
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo13.py` (`test_ac_1` …)):
 
 - AC-1 A Postgres-backed job queue with leases: a job is claimed atomically (`FOR UPDATE SKIP LOCKED` on Postgres, an equivalent single-writer claim on SQLite), an expired lease is recoverable, a failure is retried with back-off up to `max_attempts` and then parked as `dead`; handlers are idempotent by job key.
-- AC-2 One drainer runs as an in-process thread in the API (`JOBS_DRAINER=thread`), inline for tests or as `python -m app.worker`; tests drive `drain_once(kind)` and never depend on thread timing.
+- AC-2 One drainer runs as an in-process thread in the API (`PORTAL_JOBS_DRAINER=thread`), inline for tests or as `python -m app.worker`; tests drive `drain_once(kind)` and never depend on thread timing.
 - AC-3 The turn-extraction handler asks the model for candidates, updates, contradictions and clarifications as structured output and validates every item on the server: an evidence quote must be a verbatim substring of the cited message (whitespace normalised), a slot id must exist in the session's framework version, an updated id must belong to the project. An item that fails is dropped and counted, never stored.
 - AC-4 Status is assigned by rules, never by the model: a candidate with a verified quote becomes `derived`; one the model flags as inferred, or whose quote could not be verified, becomes `proposed` at most; a clarification the client could not answer becomes `unresolved`. No code path lets a job create or set a requirement to `confirmed`.
 - AC-5 Re-running extraction over the same messages is idempotent: no duplicate requirements and no duplicate findings (each finding has a stable key). A reported contradiction opens one finding linked to both requirement ids; a clarification opens an open question that the planner consumes.
@@ -506,6 +563,8 @@ How what the client says becomes requirement records without anything being inve
 
 The conversation endpoint the client screens and, later, the voice agent share. A turn is a fixed sequence: store the client's words, let the planner choose the topic, stream the reply, store it, queue the extraction. All state is in the database, so leaving and coming back costs nothing.
 
+**Read first (official documentation):** HTML (developer.mozilla.org): server-sent events and their format, streaming fetch with `ReadableStream` · Starlette (starlette.dev): `StreamingResponse` · FastAPI (fastapi.tiangolo.com): streaming responses, dependencies · Anthropic (platform.claude.com): streaming
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo14.py` (`test_ac_1` …)):
 
 - AC-1 A project has at most one active session: `POST /api/v1/projects/{id}/sessions` resumes it or starts one, and `GET` returns status, framework version, coverage summary and a paginated transcript, so a reload or another device resumes exactly where the client left off.
@@ -530,14 +589,16 @@ The conversation endpoint the client screens and, later, the voice agent share. 
 
 Where the client spends their time: a calm conversation with an honest progress picture. The stream parser and the state machine are pure code with tests; the screen is built on them.
 
+**Read first (official documentation):** HTML (developer.mozilla.org): `ReadableStream`, `TextDecoder`, `aria-live`, `prefers-reduced-motion` · React (react.dev): effects, reducers · WCAG 2.2 (w3.org) · axe-core (github.com)
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The interview page renders the transcript with distinct client and assistant messages, a composer, a send control and a stop control; while streaming, tokens appear as they arrive, the assistant region is a polite live region and reduced motion is honoured. *(check: `cd frontend && node --test tests/wo15_interview.test.ts`)*
-- AC-2 The progress panel shows the ten discovery areas with their state and an overall percentage derived from the coverage summary by a pure function tested for every state combination; it never shows more than 100 or an unknown area. *(check: `cd frontend && node --test tests/wo15_progress.test.ts`)*
-- AC-3 The server-sent-events client is a pure parser tested on split and coalesced chunks, multi-line data, comments and heartbeats; on a network error it reconnects with back-off, restores the transcript from the session endpoint and never duplicates a message. *(check: `cd frontend && node --test tests/wo15_sse.test.ts`)*
-- AC-4 Pause, leave and resume: leaving mid-interview loses nothing, pause shows a confirmation and a clear way back, and completion shows the summary and the unresolved list for confirmation before the interview ends. *(check: `cd frontend && node --test tests/wo15_resume.test.ts`)*
-- AC-5 Review and correct: each extracted requirement is listed with its evidence quote and a control that sends a correction with a reason; a rejected item leaves the summary. *(check: `cd frontend && node --test tests/wo15_correct.test.ts`)*
-- AC-6 Mobile and accessibility: the composer stays reachable on a 360 px viewport, the page passes axe-core with no serious or critical violation, every control is reachable by keyboard, and text is the default experience. *(check: `cd frontend && node --test tests/wo15_a11y.test.ts`)*
+- AC-1 The interview page renders the transcript with distinct client and assistant messages, a composer, a send control and a stop control; while streaming, tokens appear as they arrive, the assistant region is a polite live region and reduced motion is honoured. *(check: `cd frontend && node --import tsx --test tests/wo15_interview.test.ts`)*
+- AC-2 The progress panel shows the ten discovery areas with their state and an overall percentage derived from the coverage summary by a pure function tested for every state combination; it never shows more than 100 or an unknown area. *(check: `cd frontend && node --import tsx --test tests/wo15_progress.test.ts`)*
+- AC-3 The server-sent-events client is a pure parser tested on split and coalesced chunks, multi-line data, comments and heartbeats; on a network error it reconnects with back-off, restores the transcript from the session endpoint and never duplicates a message. *(check: `cd frontend && node --import tsx --test tests/wo15_sse.test.ts`)*
+- AC-4 Pause, leave and resume: leaving mid-interview loses nothing, pause shows a confirmation and a clear way back, and completion shows the summary and the unresolved list for confirmation before the interview ends. *(check: `cd frontend && node --import tsx --test tests/wo15_resume.test.ts`)*
+- AC-5 Review and correct: each extracted requirement is listed with its evidence quote and a control that sends a correction with a reason; a rejected item leaves the summary. *(check: `cd frontend && node --import tsx --test tests/wo15_correct.test.ts`)*
+- AC-6 Mobile and accessibility: the composer stays reachable on a 360 px viewport, the page passes axe-core with no serious or critical violation, every control is reachable by keyboard, and text is the default experience. *(check: `cd frontend && node --import tsx --test tests/wo15_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/p/**`, `frontend/src/components/interview/**`, `frontend/src/lib/sse/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -553,6 +614,8 @@ Where the client spends their time: a calm conversation with an honest progress 
 
 Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims about itself is believed: the type comes from the content, the size is enforced while streaming, and every file lands in quarantine where nobody can open it until a scan promotes it.
 
+**Read first (official documentation):** FastAPI (fastapi.tiangolo.com): `UploadFile` and forms · python-multipart (github.com) · Supabase (supabase.com): Storage buckets, signed URLs, the Storage API · Pillow (pillow.readthedocs.io): image verification, `MAX_IMAGE_PIXELS` · OWASP (owasp.org): file upload cheat sheet · HTML (developer.mozilla.org): `Content-Disposition`, `X-Content-Type-Options`
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo16.py` (`test_ac_1` …); command checks run from the repository root):
 
 - AC-1 Uploads stream from the request to Supabase Storage without being buffered in memory or on disk, and the size limit (default 20 MB) is enforced while streaming: an oversized body is refused early with 413 and leaves no object.
@@ -561,7 +624,7 @@ Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims ab
 - AC-4 Every upload lands under `quarantine/` for its organisation and project with document status `quarantined`; only a completed scan job promotes it to `clean/` with status `clean`. Quarantined, rejected and failed documents can be neither downloaded nor offered to the model.
 - AC-5 Downloads are short-lived signed URLs created on the server (five minutes) and served as attachments with `nosniff`; a project member can download only their own project's clean documents, an organisation member any of their organisation's.
 - AC-6 The storage client sits behind one interface with bounded timeouts and a stubbed transport in tests; an outage during upload or promotion leaves the document in a consistent status with a retryable job, never half-written.
-- AC-7 The client can upload several files and sees a status per file (uploading, scanning, ready, rejected with a reason); an interrupted upload offers a retry that never creates a second clean document. *(check: `cd frontend && node --test tests/wo16_uploads.test.ts`)*
+- AC-7 The client can upload several files and sees a status per file (uploading, scanning, ready, rejected with a reason); an interrupted upload offers a retry that never creates a second clean document. *(check: `cd frontend && node --import tsx --test tests/wo16_uploads.test.ts`)*
 
 **Scope:** `backend/app/documents/**`, `backend/app/api/v1/document*.py`, `backend/app/integrations/storage.py`, `backend/app/models/documents.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/p/**`, `frontend/src/components/uploads/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -584,11 +647,13 @@ Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims ab
 
 The scanner is a port with two engines that run anywhere and one that needs a service of its own: structural rules and a small YARA set run everywhere, and ClamAV is added when a `clamd` is configured. In strict mode a missing engine blocks the file instead of passing it.
 
+**Read first (official documentation):** YARA (yara.readthedocs.io) and its Python bindings · ClamAV (docs.clamav.net): the clamd `INSTREAM` protocol, signature databases · EICAR (eicar.org): the anti-malware test file · OWASP (owasp.org): file upload
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo17.py` (`test_ac_1` …)):
 
 - AC-1 A `Scanner` port returns one result type (`clean`, `infected`, `unknown`, `error`) recording the engines run and their signature versions. Two engines ship: structural rules (executable, script, macro-enabled, shortcut and container signatures; PDF JavaScript, launch and embedded-executable actions; DOCX and XLSX macro parts and OLE objects) and YARA rules compiled from versioned rule files.
 - AC-2 Every rule has a positive and a negative fixture built in the test, never real malware: a macro-bearing DOCX, a PDF with a JavaScript action, an executable renamed to `.pdf` and the EICAR test string are each `infected`; a clean file of every allowed type is `clean`.
-- AC-3 A ClamAV engine speaks to `clamd` over its INSTREAM protocol when `CLAMD_HOST` is set. Its integration test runs against a real `clamd` in CI (service container) and is skipped elsewhere; CI fails if that test is skipped on the job that provides `clamd`.
+- AC-3 A ClamAV engine speaks to `clamd` over its INSTREAM protocol when `PORTAL_CLAMD_HOST` is set. Its integration test runs against a real `clamd` in CI (service container) and is skipped elsewhere; CI fails if that test is skipped on the job that provides `clamd`.
 - AC-4 Scan policy is a setting: `standard` runs the engines that are available; `strict` requires a reachable ClamAV and fails closed. With no engine reachable the document stays `quarantined` and the job is retried; a scan error never promotes.
 - AC-5 An `infected` verdict marks the document `rejected`, records the engine and rule name, blocks every download and extraction path and raises an audit event; the object is removed by the retention sweep after the quarantine period.
 - AC-6 A password-protected archive or encrypted PDF is `unknown`: it stays in quarantine and the client is asked for an unprotected copy.
@@ -612,6 +677,8 @@ Owner steps (not buildable by a session):
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-13, WO-17 · **Risk:** `privacy`, `external_service`, `rls`, `migration`, `new_dependency` · **Size:** M
 
 A document is client-provided information and nothing more. Its text is read inside strict limits, stored with anchors, wrapped as untrusted data whenever a model sees it, and can only produce proposals that a person confirms.
+
+**Read first (official documentation):** pypdf (pypdf.readthedocs.io) · pdfplumber (github.com) · python-docx (python-docx.readthedocs.io) · openpyxl (openpyxl.readthedocs.io) · defusedxml (github.com) · pypdfium2 (github.com) · Python (docs.python.org): `zipfile` limits · OWASP (owasp.org): XML entity expansion · Anthropic (platform.claude.com): image input
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo18.py` (`test_ac_1` …)):
 
@@ -645,6 +712,8 @@ A document is client-provided information and nothing more. Its text is read ins
 
 Coverage finds what is missing; findings say what is wrong: contradictions, vague answers, unrealistic expectations, unclear acceptance criteria, privacy risks and blurry scope. Each open finding becomes a question the interview asks before moving on. The complexity level is a label with reasons, never a promise.
 
+**Read first (official documentation):** Anthropic (platform.claude.com): structured outputs
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo19.py` (`test_ac_1` …)):
 
 - AC-1 Finding types are the seven of PRD §4.3 (`missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `privacy_security_risk`, `scope_boundary`), each with status `open`, `resolved`, `accepted_risk` or `dismissed`, a severity and a stable key; re-running detection never duplicates an open finding.
@@ -667,12 +736,14 @@ Coverage finds what is missing; findings say what is wrong: contradictions, vagu
 
 WO-01 chose two languages on 2026-12-13, so this order is in M1. Interface copy is translated whole, and the interview learns Swedish as an interview language, including the Swedish sentences with English technical terms that clients actually write.
 
+**Read first (official documentation):** Next.js (nextjs.org): internationalization · JavaScript (developer.mozilla.org): `Intl.DateTimeFormat`, `Intl.NumberFormat`
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo20.py` (`test_ac_1` …); command checks run from the repository root):
 
-- AC-1 A complete Swedish dictionary with the same typed shape as English; the i18n completeness test fails on any missing or empty Swedish key, dropped interpolation argument or hard-coded English on the client and admin screens. *(check: `cd frontend && node --test tests/wo20_sv.test.ts`)*
+- AC-1 A complete Swedish dictionary with the same typed shape as English; the i18n completeness test fails on any missing or empty Swedish key, dropped interpolation argument or hard-coded English on the client and admin screens. *(check: `cd frontend && node --import tsx --test tests/wo20_sv.test.ts`)*
 - AC-2 Interview languages are a setting: Swedish enables a project set to Swedish to be interviewed in Swedish with English technical terms kept as the client said them, and a project language outside the setting is refused at creation.
 - AC-3 Prompt templates carry the language guidance, the prompt manifest is updated through the pin script and the pin test passes.
-- AC-4 Dates, numbers and currencies render with Swedish formats in the interface (pure formatter tests). *(check: `cd frontend && node --test tests/wo20_formats.test.ts`)*
+- AC-4 Dates, numbers and currencies render with Swedish formats in the interface (pure formatter tests). *(check: `cd frontend && node --import tsx --test tests/wo20_formats.test.ts`)*
 
 **Scope:** `frontend/src/app/**`, `frontend/src/components/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/llm/prompts/**`, `backend/app/discovery/languages.py`, `backend/app/core/config.py`, `backend/tests/**`
 
@@ -699,6 +770,8 @@ From requirements to an approved, exportable package: the generated PRD, the two
 
 The requirements record is the source of truth and the document is a view of it: sixteen sections rendered deterministically from requirement records, findings and the complexity assessment. The model writes two narrative paragraphs and nothing else, and every paragraph has to cite the requirements it rests on.
 
+**Read first (official documentation):** Jinja2 (jinja.palletsprojects.com): templates, whitespace control, autoescaping · Markdown (commonmark.org and the GFM specification) · Anthropic (platform.claude.com): structured outputs, citations
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo21.py` (`test_ac_1` …)):
 
 - AC-1 The PRD is a typed document with the sixteen sections of PRD §5, built by a pure function from the project's requirements, findings and complexity assessment. Every requirement appears once under its id (`REQ-n`) with its status label; rejected requirements never appear; `confirmed`, `derived`, `proposed`, `assumed` and `unresolved` are distinguishable in the rendered output.
@@ -723,6 +796,8 @@ The requirements record is the source of truth and the document is a view of it:
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-11, WO-21 · **Risk:** `safety`, `rls`, `migration` · **Size:** M
 
 Two people say yes to the same bytes: the organisation reviews and edits the record, then the client reviews it and approves. An approval binds to a document version and its content hash, so any later edit has to be approved again. A client never edits text; they confirm, reject or ask.
+
+**Read first (official documentation):** SQLAlchemy (docs.sqlalchemy.org): unit of work, row locking · PostgreSQL (postgresql.org): column-level grants, policies on `UPDATE` · RFC 9110 (rfc-editor.org): 409 and 403
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo22.py` (`test_ac_1` …)):
 
@@ -755,14 +830,16 @@ Two people say yes to the same bytes: the organisation reviews and edits the rec
 
 Where the organisation works a project: requirements with their evidence, findings, documents, the conversation, the generated PRD and the approvals, each with only the actions the workflow allows at that moment.
 
+**Read first (official documentation):** react-markdown (github.com): sanitisation and why raw HTML is not rendered · remark-gfm (github.com) · shadcn/ui (ui.shadcn.com): Tabs, Table · React (react.dev): controlled components · axe-core (github.com)
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The project workspace has tabs for Requirements, Findings, Documents, Conversation, PRD and Approvals, each with loading, empty and error states. *(check: `cd frontend && node --test tests/wo23_workspace.test.ts`)*
-- AC-2 The requirements editor edits statement, area, priority and status, offering only the legal next statuses; each requirement shows its status label, source and evidence quote with a link to the message or document; a failed save restores the previous value and explains why. *(check: `cd frontend && node --test tests/wo23_requirements.test.ts`)*
-- AC-3 Findings can be filtered by type and status and resolved, accepted or dismissed with a note; dismissing requires a note. *(check: `cd frontend && node --test tests/wo23_findings.test.ts`)*
-- AC-4 The PRD tab renders Markdown as sanitised React (a test renders `<script>` and an `onerror` attribute and asserts neither becomes markup), offers generate and regenerate, lists versions with hash and time, and shows the changed requirements between two versions. *(check: `cd frontend && node --test tests/wo23_prd.test.ts`)*
-- AC-5 The approvals tab offers internal approve or reject with a note and request for information with a message, and shows a status timeline (draft, internal review, client review, approved); the buttons follow the transitions the backend allows and are disabled otherwise. *(check: `cd frontend && node --test tests/wo23_approvals.test.ts`)*
-- AC-6 The documents tab lists every document with scan verdict, extraction state and a download action enabled only for clean documents; the conversation tab shows the transcript with speakers and timestamps and marks voice turns. *(check: `cd frontend && node --test tests/wo23_documents.test.ts`)*
+- AC-1 The project workspace has tabs for Requirements, Findings, Documents, Conversation, PRD and Approvals, each with loading, empty and error states. *(check: `cd frontend && node --import tsx --test tests/wo23_workspace.test.ts`)*
+- AC-2 The requirements editor edits statement, area, priority and status, offering only the legal next statuses; each requirement shows its status label, source and evidence quote with a link to the message or document; a failed save restores the previous value and explains why. *(check: `cd frontend && node --import tsx --test tests/wo23_requirements.test.ts`)*
+- AC-3 Findings can be filtered by type and status and resolved, accepted or dismissed with a note; dismissing requires a note. *(check: `cd frontend && node --import tsx --test tests/wo23_findings.test.ts`)*
+- AC-4 The PRD tab renders Markdown as sanitised React (a test renders `<script>` and an `onerror` attribute and asserts neither becomes markup), offers generate and regenerate, lists versions with hash and time, and shows the changed requirements between two versions. *(check: `cd frontend && node --import tsx --test tests/wo23_prd.test.ts`)*
+- AC-5 The approvals tab offers internal approve or reject with a note and request for information with a message, and shows a status timeline (draft, internal review, client review, approved); the buttons follow the transitions the backend allows and are disabled otherwise. *(check: `cd frontend && node --import tsx --test tests/wo23_approvals.test.ts`)*
+- AC-6 The documents tab lists every document with scan verdict, extraction state and a download action enabled only for clean documents; the conversation tab shows the transcript with speakers and timestamps and marks voice turns. *(check: `cd frontend && node --import tsx --test tests/wo23_documents.test.ts`)*
 
 **Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
 
@@ -780,14 +857,16 @@ Where the organisation works a project: requirements with their evidence, findin
 
 The client's last look before development is authorised. The document is read-only; what the client can do is understand it, settle the assumptions, ask for changes and approve knowing exactly which open items travel with the approval.
 
+**Read first (official documentation):** react-markdown (github.com) · React (react.dev): controlled components · WAI-ARIA Authoring Practices (w3.org): dialog, headings · axe-core (github.com)
+
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 The review page renders the PRD read-only with a visible status label on every requirement and a plain-language legend for confirmed, assumed and unresolved. *(check: `cd frontend && node --test tests/wo24_review.test.ts`)*
-- AC-2 Each assumption has confirm and reject controls with feedback; the outcome is recorded on the server and reflected on the page. *(check: `cd frontend && node --test tests/wo24_assumptions.test.ts`)*
-- AC-3 Request amendment lets the client pick a requirement and describe the change; the page then says the request is with the organisation and locks further edits for that version. *(check: `cd frontend && node --test tests/wo24_amend.test.ts`)*
-- AC-4 Approval is an explicit two-step action: a dialog lists the open items that will be recorded as exceptions, the client confirms, and the success state shows the version, the time and what happens next. *(check: `cd frontend && node --test tests/wo24_approve.test.ts`)*
-- AC-5 After approval the client can still request a change, which opens a new request without altering the approved version. *(check: `cd frontend && node --test tests/wo24_after.test.ts`)*
-- AC-6 The page passes axe-core, works at 360 px and on desktop, and the long document is navigable by its headings. *(check: `cd frontend && node --test tests/wo24_a11y.test.ts`)*
+- AC-1 The review page renders the PRD read-only with a visible status label on every requirement and a plain-language legend for confirmed, assumed and unresolved. *(check: `cd frontend && node --import tsx --test tests/wo24_review.test.ts`)*
+- AC-2 Each assumption has confirm and reject controls with feedback; the outcome is recorded on the server and reflected on the page. *(check: `cd frontend && node --import tsx --test tests/wo24_assumptions.test.ts`)*
+- AC-3 Request amendment lets the client pick a requirement and describe the change; the page then says the request is with the organisation and locks further edits for that version. *(check: `cd frontend && node --import tsx --test tests/wo24_amend.test.ts`)*
+- AC-4 Approval is an explicit two-step action: a dialog lists the open items that will be recorded as exceptions, the client confirms, and the success state shows the version, the time and what happens next. *(check: `cd frontend && node --import tsx --test tests/wo24_approve.test.ts`)*
+- AC-5 After approval the client can still request a change, which opens a new request without altering the approved version. *(check: `cd frontend && node --import tsx --test tests/wo24_after.test.ts`)*
+- AC-6 The page passes axe-core, works at 360 px and on desktop, and the long document is navigable by its headings. *(check: `cd frontend && node --import tsx --test tests/wo24_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/p/**`, `frontend/src/components/review/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -803,6 +882,8 @@ The client's last look before development is authorised. The document is read-on
 
 The deliverable: everything an approved project needs to start development, in one validated package. In this milestone the package is exported, not submitted: its shape is the one the Software Factory consumes, so submission in M3 is an adapter and not a redesign.
 
+**Read first (official documentation):** JSON Schema 2020-12 (json-schema.org) · jsonschema for Python (python-jsonschema.readthedocs.io) · Python (docs.python.org): `zipfile`, `hashlib` · the Software Factory's `TASK-CONTRACT.md` for the task-record fields
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo25.py` (`test_ac_1` …); command checks run from the repository root):
 
 - AC-1 `docs/schemas/handover-package.schema.json` (draft 2020-12, `schema_version` 1) defines the package: project and organisation identifiers, the approved PRD in markdown and structured form, requirements with status, priority and evidence references, acceptance criteria, constraints, risk register, accepted exceptions, supporting-material references (id, name, sha256) and approval records (who, when, content hash).
@@ -811,7 +892,7 @@ The deliverable: everything an approved project needs to start development, in o
 - AC-4 Requirement records map one-to-one onto the Software Factory task-record fields (`id`, `title`, `source`, `kind`, `priority`, `acceptance`, `risk`, `depends_on`); `candidate_work_orders` is an empty list with `status: not_generated` in this milestone.
 - AC-5 The ZIP export contains `manifest.json`, `prd.md`, `requirements.json`, evidence excerpts byte-equal to the stored quotes and a documents index; original files are included only on request, and by default the package carries no client contact details beyond an opaque identifier.
 - AC-6 `GET /api/v1/admin/projects/{id}/handover` (JSON) and `.../handover.zip` are restricted to organisation members and audited.
-- AC-7 The project workspace has a Handover tab that offers the JSON and ZIP downloads, disables both with the reason while no approved version exists, and downloads through the API bridge. *(check: `cd frontend && node --test tests/wo25_export.test.ts`)*
+- AC-7 The project workspace has a Handover tab that offers the JSON and ZIP downloads, disables both with the reason while no approved version exists, and downloads through the API bridge. *(check: `cd frontend && node --import tsx --test tests/wo25_export.test.ts`)*
 
 **Scope:** `docs/schemas/handover-package.schema.json`, `backend/app/handover/**`, `backend/app/models/handovers.py`, `backend/app/api/v1/handover*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`
 
@@ -840,6 +921,8 @@ The work that makes the features safe to show a client: the audit log, hardening
 
 Who did what to which project, kept where nobody can change it. Events have been written since WO-06; this order makes the table append-only at the database, pins the list of actions that must leave an event, and gives the organisation a way to read it.
 
+**Read first (official documentation):** PostgreSQL (postgresql.org): triggers, privileges · OWASP (owasp.org): logging cheat sheet
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo26.py` (`test_ac_1` …)):
 
 - AC-1 `audit_events` is append-only at the database: a trigger refuses `UPDATE` and `DELETE` for every role including the table owner, and the request role holds only `INSERT` and `SELECT` (a Postgres-only test per role and statement).
@@ -862,13 +945,15 @@ Who did what to which project, kept where nobody can change it. Events have been
 
 The controls the PRD asks for that no single feature owns: headers, request forgery, rate limits everywhere they matter, clean logs and error reports, production guards, supply chain checks, and a written threat model that names what is not covered.
 
+**Read first (official documentation):** HTML (developer.mozilla.org): content security policy, `Referrer-Policy`, `Permissions-Policy`, strict transport security · OWASP (owasp.org): application security verification standard, secure headers, cross-site request forgery · pip-audit and npm audit (github.com and docs.npmjs.com)
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo27.py` (`test_ac_1` …); command checks run from the repository root):
 
 - AC-1 Every API response carries the baseline headers (a content security policy for the documented consumers, strict transport security, `X-Content-Type-Options: nosniff`, referrer policy and permissions policy), including error responses and unhandled exceptions; a sweep test requests every registered route with every method.
-- AC-2 Cross-site request forgery: every state-changing browser route under `/api/*` requires the `Origin` header to equal the deployment origin and a double-submit cookie token equal to the request header; a missing or mismatched value is 403 and changes nothing. *(check: `cd frontend && node --test tests/wo27_csrf.test.ts`)*
+- AC-2 Cross-site request forgery: every state-changing browser route under `/api/*` requires the `Origin` header to equal the deployment origin and a double-submit cookie token equal to the request header; a missing or mismatched value is 403 and changes nothing. *(check: `cd frontend && node --import tsx --test tests/wo27_csrf.test.ts`)*
 - AC-3 Rate limits live in the database and apply per source address to sign-in, invitation preview and acceptance, and per user to interview turns, uploads and generation; a limit answers 429 with `Retry-After`, is configurable per environment and behaves identically on SQLite and Postgres.
 - AC-4 Secrets and personal data never reach logs or error reports: a redaction filter covers email addresses, tokens, bearer headers and the invitation token; the Sentry integration ships with a scrubbing configuration; a canary test finds neither in captured logs or Sentry events.
-- AC-5 Production guards at boot: `ENV=production` refuses to start with `DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.
+- AC-5 Production guards at boot: `PORTAL_ENV=production` refuses to start with `PORTAL_DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.
 - AC-6 CI runs `pip-audit` against the production lock and `npm audit` against the frontend lock and fails on a high or critical finding that is not listed with an expiry in the allowlist file; the lock-split check runs on every change.
 - AC-7 `docs/SECURITY.md` records the threat model (assets, trust boundaries, the top risks and the control for each), an OWASP ASVS level 1 mapping with the test that proves each control, and the list of what is not covered.
 
@@ -891,6 +976,8 @@ The controls the PRD asks for that no single feature owns: headers, request forg
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-14, WO-16, WO-26 · **Risk:** `privacy`, `rls`, `migration` · **Size:** M
 
 Client conversations and documents are kept because the work needs them, for as long as the organisation says, and no longer. Transcripts, extracted text, originals, recordings and audit events each have their own period; audio recording does not exist in this milestone and nothing turns it on by accident.
+
+**Read first (official documentation):** GDPR (eur-lex.europa.eu): storage limitation, right to erasure, data portability · Supabase (supabase.com): the Storage API · SQLAlchemy (docs.sqlalchemy.org): bulk deletes
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo28.py` (`test_ac_1` …)):
 
@@ -915,6 +1002,8 @@ Client conversations and documents are kept because the work needs them, for as 
 
 Enough to run it alone: structured logs with request ids, Sentry for errors and traces on both tiers, health and readiness that tell the truth, a standalone worker command, a cost view for the owner, and a runbook for the days that go wrong.
 
+**Read first (official documentation):** Sentry (docs.sentry.io): the Python, FastAPI and Next.js SDKs, scrubbing personal data, tracing · Python (docs.python.org): `logging` · FastAPI (fastapi.tiangolo.com): lifespan
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo29.py` (`test_ac_1` …); command checks run from the repository root):
 
 - AC-1 Logs are structured JSON with request id, route, status, duration and organisation and project identifiers; one redaction filter applies to every handler and both come from settings.
@@ -923,7 +1012,7 @@ Enough to run it alone: structured logs with request ids, Sentry for errors and 
 - AC-4 `python -m app.worker` drains the queue as a standalone process and can run beside the API without double processing (a two-process test proves the lease); the ledger exposes model calls and cost estimates per project, purpose and day, and the queue its oldest waiting job and dead letters.
 - AC-5 Dead-lettered jobs can be inspected and re-queued through an admin endpoint with an audit event.
 - AC-6 `docs/RUNBOOK.md` covers queue backlog, provider outage or quota, budget exhausted, failed deployment, database restore from backup and revoking a client's access, and every command it names exists.
-- AC-7 The admin usage page shows model calls and cost estimates per project, purpose and day, and the queue's oldest waiting job and dead letters. *(check: `cd frontend && node --test tests/wo29_usage.test.ts`)*
+- AC-7 The admin usage page shows model calls and cost estimates per project, purpose and day, and the queue's oldest waiting job and dead letters. *(check: `cd frontend && node --import tsx --test tests/wo29_usage.test.ts`)*
 
 **Scope:** `backend/app/observability/**`, `backend/app/core/logging.py`, `backend/app/main.py`, `backend/app/jobs/**`, `backend/app/api/v1/health*.py`, `backend/app/api/v1/version*.py`, `backend/app/api/v1/admin_usage*.py`, `backend/app/api/v1/admin_job*.py`, `backend/app/models/ai_calls.py`, `backend/requirements*`, `backend/tests/**`, `frontend/instrumentation*.ts`, `frontend/sentry.*.config.ts`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `docs/RUNBOOK.md`
 
@@ -940,9 +1029,11 @@ Enough to run it alone: structured logs with request ids, Sentry for errors and 
 
 Render runs the API in Frankfurt, Vercel serves the application with its functions in Frankfurt, Supabase holds the data in the region chosen at project creation. Migrations run at boot, but only from the default branch, so a preview build can never move a production schema ahead of `main`.
 
+**Read first (official documentation):** Render (render.com): Docker services, the blueprint specification, environment variables, regions · Vercel (vercel.com): project settings, environment variables, regions · Docker (docs.docker.com) · Alembic (alembic.sqlalchemy.org): upgrading in production · PostgreSQL (postgresql.org): `pg_dump` · Supabase (supabase.com): Storage provisioning, Data API settings, custom SMTP
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo30.py` (`test_ac_1` …)):
 
-- AC-1 Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `DEBUG` environment migrates freely (one test per case).
+- AC-1 Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `PORTAL_DEBUG` environment migrates freely (one test per case).
 - AC-2 `render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.
 - AC-3 `ops/verify_deployment.sh` checks a base URL for health, readiness, the baseline security headers on the API and the application, the invitation page's referrer policy and that an admin page redirects to sign-in; it exits non-zero naming the first failed check.
 - AC-4 `ops/provision_storage.py` creates the private documents bucket and fails if it exists with public access; `ops/backup.sh` writes a Postgres dump and prints its path; `docs/DEPLOYMENT.md` lists every environment variable by name with its purpose and where its value lives.
@@ -967,6 +1058,8 @@ Owner steps (not buildable by a session):
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-24, WO-25, WO-30 · **Risk:** `new_dependency`, `deploy` · **Size:** M
 
 Whole journeys in a real browser against a real deployment with a scripted model: from invitation to exported handover, the isolation attempts a curious client would make, and the interruptions a real one meets. These prove the pieces together; the unit and integration legs prove each piece.
+
+**Read first (official documentation):** Playwright (playwright.dev): the test runner, fixtures, projects and devices, authentication · axe-core for Playwright (github.com) · GitHub Actions (docs.github.com): triggers and secrets · WCAG 2.2 (w3.org)
 
 **Acceptance criteria** (command checks run from the repository root; manual checks are owner steps below):
 
@@ -1002,10 +1095,12 @@ Owner steps (not buildable by a session):
 
 The PRD sets targets; this order makes them measurable. Scripted clients with known facts, planted contradictions and vague answers are interviewed by the real pipeline, and each metric in `docs/METRICS.md` is a function whose value is known on a labelled example. A prompt or model change is judged against the baseline, not by feel.
 
+**Read first (official documentation):** pytest (docs.pytest.org): marks and fixtures
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo32.py` (`test_ac_1` …); manual checks are owner steps below):
 
 - AC-1 `docs/METRICS.md` gives every success metric of PRD §14 an operational definition (inputs, formula, target, where it is measured): discovery completion, requirements coverage, duplicate questioning, invented-requirement rate, contradiction recall, traceability, session recovery, data isolation, handover validity, plus interview length, cost per interview, and voice latency reserved for M2.
-- AC-2 The harness replays scripted interviews (personas with known facts, seeded contradictions and deliberately vague answers, in English and in Swedish with English technical terms) through the real interview pipeline with a provider chosen by flag: with the fake provider it is deterministic and runs in CI; with the live provider it runs only behind `RUN_LLM_EVAL=1` under a hard cost cap.
+- AC-2 The harness replays scripted interviews (personas with known facts, seeded contradictions and deliberately vague answers, in English and in Swedish with English technical terms) through the real interview pipeline with a provider chosen by flag: with the fake provider it is deterministic and runs in CI; with the live provider it runs only behind `PORTAL_RUN_LLM_EVAL=1` under a hard cost cap.
 - AC-3 Each metric is a pure function with a hand-labelled fixture on which the expected value is known; one test per metric asserts the computed value.
 - AC-4 A run writes a JSON result and a Markdown report (per persona and overall) that contain no real client data; reports are comparable across runs so a prompt or model change can be judged against a recorded baseline.
 - AC-5 *(manual check)* Run the live evaluation once before the M1 pilot and record the baseline in the execution record and in `docs/METRICS.md`.
@@ -1027,6 +1122,8 @@ Owner steps (not buildable by a session):
 **Kind:** docs · **Milestone:** M1 · **Depends on:** WO-25, WO-28, WO-30, WO-32 · **Risk:** — · **Size:** S
 
 Thirty-three work orders changed the system; this one makes the documents tell the truth about it. A second person follows the README from a clean clone before it is called done.
+
+**Read first (official documentation):** nothing beyond this repository's own documents
 
 **Acceptance criteria** (command checks run from the repository root; manual checks are owner steps below):
 
@@ -1056,6 +1153,8 @@ Owner steps (not buildable by a session):
 
 Nothing here is buildable by a session. M1 is released when every step below is ticked, not when the build orders are merged.
 
+**Read first (official documentation):** OWASP (owasp.org): application security verification standard · GitHub Docs (docs.github.com): repository visibility and plans
+
 Owner steps (not buildable by a session):
 
 1. Independent security review of the deployed M1 by someone other than the session that built it: findings triaged, and each fixed or accepted in writing.
@@ -1077,6 +1176,8 @@ M2. LiveKit voice on the same engine, entered through a measured spike that choo
 **Kind:** build · **Milestone:** M2 · **Depends on:** WO-15, WO-20, WO-32 · **Risk:** `external_service`, `privacy`, `new_dependency` · **Size:** M
 
 A throwaway agent that talks, and a measurement that decides what it is made of. The same six conversations run through each candidate for speech-to-text and text-to-speech, in English and in Swedish with English technical terms, and the numbers choose. This is a milestone entry point: re-read the contract before approving it.
+
+**Read first (official documentation):** LiveKit (docs.livekit.io): Agents for Python, EU data residency, agent deployment regions, inference region restriction, turn detection · the plugin and provider documentation for every candidate
 
 **Acceptance criteria** (command checks run from the repository root; manual checks are owner steps below):
 
@@ -1107,13 +1208,15 @@ Owner steps (not buildable by a session):
 
 Voice is a second door into the same interview. The API issues a narrow, short-lived room token for one session, requires consent first, and stores what was said through the same message path as text, so requirements behave identically whatever channel they arrived on.
 
+**Read first (official documentation):** LiveKit (docs.livekit.io): access tokens, rooms and permissions, the server API
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo36.py` (`test_ac_1` …)):
 
 - AC-1 `POST /api/v1/sessions/{id}/voice-token` returns a LiveKit join token for a room bound to the session, an identity bound to the user, grants limited to publishing the microphone and subscribing, and a lifetime of at most ten minutes; the token is never logged.
 - AC-2 A voice token requires a recorded voice consent for the current notice version; without it the endpoint answers 403 `consent_required`.
 - AC-3 Voice turns are stored through the same message path as text with `channel=voice`; a parity test replays one recorded transcript through both paths and compares the resulting requirement sets.
 - AC-4 The agent authenticates to the interview API with a short-lived service token scoped to one session; it holds no database credential and can reach no endpoint outside that session's turn API.
-- AC-5 Recording is off: no room is recorded or egressed unless `VOICE_RECORDING_ENABLED` is set, changing it writes an audit event, and each voice minute's usage and cost are recorded in the model-call ledger.
+- AC-5 Recording is off: no room is recorded or egressed unless `PORTAL_VOICE_RECORDING_ENABLED` is set, changing it writes an audit event, and each voice minute's usage and cost are recorded in the model-call ledger.
 
 **Scope:** `backend/app/voice/**`, `backend/app/api/**`, `backend/app/models/consents.py`, `backend/app/integrations/livekit.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`
 
@@ -1130,6 +1233,8 @@ Voice is a second door into the same interview. The API issues a narrow, short-l
 **Kind:** build · **Milestone:** M2 · **Depends on:** WO-35, WO-36 · **Risk:** `external_service`, `new_dependency` · **Size:** M
 
 A thin pipeline: speech in, one call to the interview API, speech out. It owns nothing. The providers and their plugins are the ones WO-35 chose; the dependency list here is the leading candidate set and is finalised with that decision.
+
+**Read first (official documentation):** LiveKit (docs.livekit.io): Agents for Python, job and worker lifecycle, turn detection
 
 **Acceptance criteria** (command checks run from the repository root):
 
@@ -1154,13 +1259,15 @@ A thin pipeline: speech in, one call to the interview API, speech out. It owns n
 
 The voice controls the PRD lists, on the interview screen the client already knows. Text stays one tap away at every moment.
 
+**Read first (official documentation):** LiveKit (docs.livekit.io): the React components and JavaScript client
+
 **Acceptance criteria** (command checks run from the repository root; manual checks are owner steps below):
 
-- AC-1 Voice controls: start, end, mute, unmute, interrupt, and a clear listening, thinking or speaking indicator; a denied microphone permission explains how to fix it and leaves the text interview usable. *(check: `cd frontend && node --test tests/wo38_voice.test.ts`)*
-- AC-2 Before the first voice turn the client sees the recording and retention statement and gives voice consent; text remains available at every point. *(check: `cd frontend && node --test tests/wo38_consent.test.ts`)*
-- AC-3 Switching between voice and text inside one session keeps the transcript and the coverage; a dropped connection reconnects and restores the transcript. *(check: `cd frontend && node --test tests/wo38_switch.test.ts`)*
+- AC-1 Voice controls: start, end, mute, unmute, interrupt, and a clear listening, thinking or speaking indicator; a denied microphone permission explains how to fix it and leaves the text interview usable. *(check: `cd frontend && node --import tsx --test tests/wo38_voice.test.ts`)*
+- AC-2 Before the first voice turn the client sees the recording and retention statement and gives voice consent; text remains available at every point. *(check: `cd frontend && node --import tsx --test tests/wo38_consent.test.ts`)*
+- AC-3 Switching between voice and text inside one session keeps the transcript and the coverage; a dropped connection reconnects and restores the transcript. *(check: `cd frontend && node --import tsx --test tests/wo38_switch.test.ts`)*
 - AC-4 *(manual check)* Verified on desktop Chrome, desktop Safari, iOS Safari and Android Chrome: permission flow, mute, interruption and reconnect.
-- AC-5 The spoken conversation is captioned live and the controls pass axe-core. *(check: `cd frontend && node --test tests/wo38_a11y.test.ts`)*
+- AC-5 The spoken conversation is captioned live and the controls pass axe-core. *(check: `cd frontend && node --import tsx --test tests/wo38_a11y.test.ts`)*
 
 **Scope:** `frontend/src/app/p/**`, `frontend/src/components/voice/**`, `frontend/src/lib/livekit/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
 
@@ -1180,6 +1287,8 @@ Owner steps (not buildable by a session):
 **Kind:** build · **Milestone:** M2 · **Depends on:** WO-20, WO-37, WO-38 · **Risk:** `external_service`, `privacy` · **Size:** M
 
 Voice fails in ways text does not: noise, accents, pauses, dropped connections and two languages in one sentence. This order measures those against budgets, fixes what the numbers condemn, and proves that nothing is kept that should not be.
+
+**Read first (official documentation):** LiveKit (docs.livekit.io): observability, session data and its retention
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo39.py` (`test_ac_1` …); command checks run from the repository root; manual checks are owner steps below):
 
@@ -1205,6 +1314,8 @@ Owner steps (not buildable by a session):
 
 Nothing here is buildable by a session.
 
+**Read first (official documentation):** nothing beyond this repository's own documents
+
 Owner steps (not buildable by a session):
 
 1. Documentation truth pass for M2: ARCHITECTURE, README and the data-flow register describe voice as shipped.
@@ -1225,6 +1336,8 @@ M3. A catalogue-bound architecture document with the same two approvals, and the
 
 An unconstrained model asked for an architecture writes plausible, generic advice. The recommendation is only useful if it chooses among stacks the organisation can actually build and support, so the catalogue is the owner's to write.
 
+**Read first (official documentation):** nothing beyond this repository's own documents
+
 Owner steps (not buildable by a session):
 
 1. Define the catalogue of stack patterns this product may recommend, each with when to use it, its drivers, hosting and data-location notes and a typical operating-cost band; record it in `docs/ARCHITECTURE-CATALOGUE.md` and as an ADR in `DECISIONS.md`.
@@ -1235,6 +1348,8 @@ Owner steps (not buildable by a session):
 **Kind:** build · **Milestone:** M3 · **Depends on:** WO-41 · **Risk:** `safety`, `external_service`, `privacy` · **Size:** M
 
 A recommendation with reasons, chosen from the catalogue by rules a reader can check, and written up in the sixteen sections the PRD asks for. Where judgement is needed the document says so instead of pretending. It is a milestone entry point: re-read the contract before approving it.
+
+**Read first (official documentation):** Anthropic (platform.claude.com): structured outputs, citations
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo42.py` (`test_ac_1` …)):
 
@@ -1258,9 +1373,11 @@ A recommendation with reasons, chosen from the catalogue by rules a reader can c
 
 The architecture goes through the same two approvals as the PRD, against the same snapshot, and the handover then carries both documents.
 
+**Read first (official documentation):** JSON Schema 2020-12 (json-schema.org)
+
 **Acceptance criteria** (contract tests in `backend/tests/test_wo43.py` (`test_ac_1` …); command checks run from the repository root):
 
-- AC-1 Internal review of the architecture: choose or switch the catalogue entry, edit the notes, regenerate, approve or reject with a note; every change is audited and versioned. *(check: `cd frontend && node --test tests/wo43_arch_review.test.ts`)*
+- AC-1 Internal review of the architecture: choose or switch the catalogue entry, edit the notes, regenerate, approve or reject with a note; every change is audited and versioned. *(check: `cd frontend && node --import tsx --test tests/wo43_arch_review.test.ts`)*
 - AC-2 The client sees a plain-language summary of the proposed architecture and approves it together with the PRD; the handover requires both documents approved for the same requirement snapshot.
 - AC-3 The handover package schema moves to `schema_version` 2 and carries the architecture document; version 1 packages remain valid and both are covered by tests.
 
@@ -1276,6 +1393,8 @@ The architecture goes through the same two approvals as the PRD, against the sam
 
 The portal cannot integrate with an intake that does not exist yet. This is a decision with the factory side, and WO-45 waits for it.
 
+**Read first (official documentation):** nothing beyond this repository's own documents
+
 Owner steps (not buildable by a session):
 
 1. Agree with the factory side how an approved package enters the factory (an intake API or a repository drop that `factory import` consumes), how it authenticates, how duplicates are prevented, how status comes back, and which factory work order builds it. Record it in `docs/FACTORY-INTEGRATION.md` and as an ADR.
@@ -1286,6 +1405,8 @@ Owner steps (not buildable by a session):
 **Kind:** build · **Milestone:** M3 · **Depends on:** WO-43, WO-44 · **Risk:** `cross_repo`, `external_service`, `privacy` · **Size:** M
 
 Sending an approved package into the factory and hearing back what happened to it. The portal proposes; it never approves, starts or counts anything as built. The contract is the one WO-44 recorded.
+
+**Read first (official documentation):** the Software Factory's `TASK-CONTRACT.md` and the agreed intake contract
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo45.py` (`test_ac_1` …)):
 
@@ -1309,6 +1430,8 @@ Sending an approved package into the factory and hearing back what happened to i
 
 Nothing here is buildable by a session.
 
+**Read first (official documentation):** nothing beyond this repository's own documents
+
 Owner steps (not buildable by a session):
 
 1. Documentation truth pass for M3.
@@ -1321,6 +1444,8 @@ Owner steps (not buildable by a session):
 **Kind:** owner_only · **Milestone:** — · **Depends on:** — · **Risk:** — · **Size:** S
 
 Run only if the work orders still open will go through the Software Factory after F-55 lands. Nothing depends on this order: leaving it unticked blocks nothing on the interactive path. The factory builds from WO-09 onward; WO-02 to WO-08 create the protected infrastructure its gates rely on and are always built interactively.
+
+**Read first (official documentation):** the Software Factory's `TASK-CONTRACT.md`, `README.md` and `VALIDATOR-SPEC.md`
 
 Owner steps (not buildable by a session):
 
@@ -1376,7 +1501,7 @@ The packages each order may add, by manifest. Names are the normalised registry 
 | # | Adds |
 |---|---|
 | WO-02 | `pypi:fastapi`, `pypi:uvicorn`, `pypi:pydantic`, `pypi:pydantic-settings`, `pypi:httpx`, `pypi:pytest`, `pypi:ruff` |
-| WO-03 | `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui` |
+| WO-03 | `npm:next`, `npm:react`, `npm:react-dom`, `npm:typescript`, `npm:@types/node`, `npm:@types/react`, `npm:@types/react-dom`, `npm:tailwindcss`, `npm:@tailwindcss/postcss`, `npm:eslint`, `npm:eslint-config-next`, `npm:class-variance-authority`, `npm:clsx`, `npm:tailwind-merge`, `npm:lucide-react`, `npm:radix-ui`, `npm:tsx` |
 | WO-04 | `pypi:sqlalchemy`, `pypi:alembic`, `pypi:psycopg`, `pypi:psycopg-binary` |
 | WO-05 | `pypi:pyjwt`, `pypi:cryptography` |
 | WO-06 | `pypi:email-validator` |

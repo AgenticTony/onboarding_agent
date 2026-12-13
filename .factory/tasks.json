@@ -116,7 +116,7 @@
         },
         {
           "id": "AC-2",
-          "text": "Configuration is read through one typed `Settings` class (pydantic-settings): unknown environment keys are refused, required values are validated at import when `ENV=production`, and a source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
+          "text": "Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`. A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_2"
@@ -132,7 +132,7 @@
         },
         {
           "id": "AC-4",
-          "text": "The deployment contract is pinned by a source-level test: the Dockerfile uses `python:3.12-slim`, installs only the production lock and ends with a non-root `USER`; the CI workflow has a backend job that runs ruff and the whole suite on both SQLite and a Postgres service, and a docker job that builds the image and requests `/health` (WO-03 adds the frontend job).",
+          "text": "The deployment contract is pinned by a source-level test: the Dockerfile uses `python:3.12-slim`, installs only the production lock and ends with a non-root `USER`; the CI workflow has a backend job that runs ruff and the whole suite on both SQLite and a Postgres service, and a docker job that builds the image and requests `/health`. The frontend job is not in this file: WO-03 ships its own workflow, so the two orders never edit the same file.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_4"
@@ -140,7 +140,7 @@
         },
         {
           "id": "AC-5",
-          "text": "The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.",
+          "text": "The suite is green offline on a clean setup: `backend/tests/conftest.py` forces `PORTAL_ENV=test` and is imported before any application module (a test asserts the setting at collection time); the CI workflow runs the lock-split check and `scripts/check_queue_sync.py` as required steps, and `.factory/baselines.json` carries a `min_tests` floor no higher than the suite's collected count.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_5"
@@ -213,7 +213,7 @@
       "priority": "P1",
       "status": "draft",
       "depends_on": [
-        "WO-02"
+        "WO-00"
       ],
       "risk": [
         "new_dependency",
@@ -244,7 +244,7 @@
           "frontend/.env.example",
           "frontend/.gitignore",
           "frontend/README.md",
-          ".github/workflows/ci.yml",
+          ".github/workflows/frontend.yml",
           "vercel.json"
         ]
       },
@@ -254,7 +254,7 @@
           "text": "A Next.js App Router application with TypeScript strict mode and Tailwind CSS renders a placeholder home page; `npm run build` succeeds with no network access beyond the npm registry (fonts are self-hosted or system stacks, never `next/font/google`).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build",
+            "ref": "cd frontend && PORTAL_API_BASE_URL=http://api.test NEXT_TELEMETRY_DISABLED=1 npm run build",
             "expect": "exit 0"
           }
         },
@@ -263,7 +263,7 @@
           "text": "Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --test tests/wo03_shell.test.ts",
+            "ref": "cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --import tsx --test tests/wo03_shell.test.ts",
             "expect": "exit 0"
           }
         },
@@ -272,25 +272,25 @@
           "text": "`vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo03_vercel.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo03_vercel.test.ts",
             "expect": "exit 0"
           }
         },
         {
           "id": "AC-4",
-          "text": "All user-facing copy goes through one typed i18n module (`en` dictionary, `useT()` hook, interpolation helpers); a test walks the dictionary and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason).",
+          "text": "All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo03_i18n.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo03_i18n.test.ts",
             "expect": "exit 0"
           }
         },
         {
           "id": "AC-5",
-          "text": "The frontend test runner is Node's built-in `node --test` over `tests/**/*.test.ts`, run as `npm test`; CI has a frontend job that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`.",
+          "text": "The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && npm test",
+            "ref": "cd frontend && npm test && test -f .github/workflows/frontend.yml",
             "expect": "exit 0"
           }
         }
@@ -376,6 +376,10 @@
         {
           "ecosystem": "npm",
           "name": "radix-ui"
+        },
+        {
+          "ecosystem": "npm",
+          "name": "tsx"
         }
       ],
       "attempts": [],
@@ -432,7 +436,7 @@
         },
         {
           "id": "AC-3",
-          "text": "Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.",
+          "text": "Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo04.py::test_ac_3"
@@ -568,7 +572,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Access tokens are verified, never merely decoded: signature against the project's JWKS (fetched over HTTPS from `SUPABASE_URL`, cached, key id pinned), an issuer belonging to the configured Supabase project and the audience Supabase signs for its access tokens (confirmed against a real token at build time). Tests mint tokens with a test key pair and a stubbed JWKS fetch, and prove that an expired token, a wrong issuer, a wrong audience, a wrong key, `alg=none` and an algorithm-confusion token are each rejected with 401.",
+          "text": "Access tokens are verified, never merely decoded: signature against the project's JWKS (fetched over HTTPS from `PORTAL_SUPABASE_URL`, cached, key id pinned), an issuer belonging to the configured Supabase project and the audience Supabase signs for its access tokens (confirmed against a real token at build time). Tests mint tokens with a test key pair and a stubbed JWKS fetch, and prove that an expired token, a wrong issuer, a wrong audience, a wrong key, `alg=none` and an algorithm-confusion token are each rejected with 401.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo05.py::test_ac_1"
@@ -929,7 +933,7 @@
           "text": "Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo08_session.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo08_session.test.ts",
             "expect": "exit 0"
           }
         },
@@ -938,16 +942,16 @@
           "text": "`/auth/callback` exchanges the `code` for a session and redirects only to a relative `next` path on the same origin; an absolute, protocol-relative or off-site `next` falls back to `/`.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo08_callback.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo08_callback.test.ts",
             "expect": "exit 0"
           }
         },
         {
           "id": "AC-3",
-          "text": "The bridge forwards to the backend named by `API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy.",
+          "text": "The bridge forwards to the backend named by `PORTAL_API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo08_bridge.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo08_bridge.test.ts",
             "expect": "exit 0"
           }
         },
@@ -956,7 +960,7 @@
           "text": "The admin shell and the client shell gate on the server: no session redirects to `/login` or to the invitation sign-in, a session without membership gets a clear no-access page, and each shell has loading and error states.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo08_shells.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo08_shells.test.ts",
             "expect": "exit 0"
           }
         },
@@ -965,7 +969,7 @@
           "text": "Internal users sign in with a magic link; sign-out clears the session on the server and the cookie. Every call goes through one `apiFetch()` helper that adds the request id, maps backend errors to typed errors (401, 403, 409, 422, 429) and shows a message from the i18n dictionary.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo08_apifetch.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo08_apifetch.test.ts",
             "expect": "exit 0"
           }
         },
@@ -974,7 +978,7 @@
           "text": "Every state-changing bridge route requires the `Origin` header to equal the deployment origin; a missing or different origin on a POST is refused with 403.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo08_origin.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo08_origin.test.ts",
             "expect": "exit 0"
           }
         }
@@ -1054,7 +1058,7 @@
           "text": "The projects list shows every project of the organisation with status, client and last activity, and has designed empty, loading and error states; it is usable at 360 px and on desktop (component tests assert the rendered structure and the status-to-label mapping for every status).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo09_projects.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo09_projects.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1063,7 +1067,7 @@
           "text": "Creating a client and a project uses validated forms whose schemas are shared with the tests; server errors render inline, a duplicate client name is surfaced, and the new project appears at the top of the list.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo09_create.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo09_create.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1072,7 +1076,7 @@
           "text": "The invitation dialog takes an email, a role and an expiry, calls the API once and shows the invitation link exactly once in a copyable field with a warning that it will not be shown again; closing the dialog clears the link from component state.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo09_invite.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo09_invite.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1081,7 +1085,7 @@
           "text": "The invitations table lists each invitation with status (`pending`, `accepted`, `revoked`, `expired`) and lets an owner or admin revoke with a confirmation step; revoke is disabled for invitations that are already terminal.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo09_revoke.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo09_revoke.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1090,7 +1094,7 @@
           "text": "Accessibility: every form control has a programmatically associated label, errors are announced through `aria-live`, focus moves into a dialog on open and back to its trigger on close, and each screen's rendered markup passes axe-core with no serious or critical violation.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo09_a11y.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo09_a11y.test.ts",
             "expect": "exit 0"
           }
         }
@@ -1159,7 +1163,7 @@
           "text": "`/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo10_invite.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo10_invite.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1168,7 +1172,7 @@
           "text": "Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo10_signin.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo10_signin.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1177,7 +1181,7 @@
           "text": "After sign-in the page calls the accept endpoint once, records consent through the consent endpoint and lands on `/p/{projectId}`; a refusal shows the generic refusal text and never reveals which condition failed.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo10_accept.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo10_accept.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1186,7 +1190,7 @@
           "text": "The onboarding landing shows a welcome message, a plain-language explanation of the discovery process, an estimated duration derived from the number of uncovered essential areas, the progress summary, the privacy and recording statement and a visible text option; nothing is recorded or streamed before the client acts.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo10_landing.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo10_landing.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1195,7 +1199,7 @@
           "text": "The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo10_referrer.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo10_referrer.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1204,7 +1208,7 @@
           "text": "Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete=\"one-time-code\"`, a numeric input mode and a clear label.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo10_a11y.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo10_a11y.test.ts",
             "expect": "exit 0"
           }
         }
@@ -1384,7 +1388,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "One `LLMClient` protocol with two implementations behind a registry chosen by `LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.",
+          "text": "One `LLMClient` protocol with two implementations behind a registry chosen by `PORTAL_LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo12.py::test_ac_1"
@@ -1424,7 +1428,7 @@
         },
         {
           "id": "AC-6",
-          "text": "Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `RUN_LLM_SMOKE=1` is skipped by default.",
+          "text": "Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `PORTAL_RUN_LLM_SMOKE=1` is skipped by default.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo12.py::test_ac_6"
@@ -1532,7 +1536,7 @@
         },
         {
           "id": "AC-2",
-          "text": "One drainer runs as an in-process thread in the API (`JOBS_DRAINER=thread`), inline for tests or as `python -m app.worker`; tests drive `drain_once(kind)` and never depend on thread timing.",
+          "text": "One drainer runs as an in-process thread in the API (`PORTAL_JOBS_DRAINER=thread`), inline for tests or as `python -m app.worker`; tests drive `drain_once(kind)` and never depend on thread timing.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo13.py::test_ac_2"
@@ -1755,7 +1759,7 @@
           "text": "The interview page renders the transcript with distinct client and assistant messages, a composer, a send control and a stop control; while streaming, tokens appear as they arrive, the assistant region is a polite live region and reduced motion is honoured.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo15_interview.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo15_interview.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1764,7 +1768,7 @@
           "text": "The progress panel shows the ten discovery areas with their state and an overall percentage derived from the coverage summary by a pure function tested for every state combination; it never shows more than 100 or an unknown area.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo15_progress.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo15_progress.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1773,7 +1777,7 @@
           "text": "The server-sent-events client is a pure parser tested on split and coalesced chunks, multi-line data, comments and heartbeats; on a network error it reconnects with back-off, restores the transcript from the session endpoint and never duplicates a message.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo15_sse.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo15_sse.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1782,7 +1786,7 @@
           "text": "Pause, leave and resume: leaving mid-interview loses nothing, pause shows a confirmation and a clear way back, and completion shows the summary and the unresolved list for confirmation before the interview ends.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo15_resume.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo15_resume.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1791,7 +1795,7 @@
           "text": "Review and correct: each extracted requirement is listed with its evidence quote and a control that sends a correction with a reason; a rejected item leaves the summary.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo15_correct.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo15_correct.test.ts",
             "expect": "exit 0"
           }
         },
@@ -1800,7 +1804,7 @@
           "text": "Mobile and accessibility: the composer stays reachable on a 360 px viewport, the page passes axe-core with no serious or critical violation, every control is reachable by keyboard, and text is the default experience.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo15_a11y.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo15_a11y.test.ts",
             "expect": "exit 0"
           }
         }
@@ -1911,7 +1915,7 @@
           "text": "The client can upload several files and sees a status per file (uploading, scanning, ready, rejected with a reason); an interrupted upload offers a retry that never creates a second clean document.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo16_uploads.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo16_uploads.test.ts",
             "expect": "exit 0"
           }
         }
@@ -2017,7 +2021,7 @@
         },
         {
           "id": "AC-3",
-          "text": "A ClamAV engine speaks to `clamd` over its INSTREAM protocol when `CLAMD_HOST` is set. Its integration test runs against a real `clamd` in CI (service container) and is skipped elsewhere; CI fails if that test is skipped on the job that provides `clamd`.",
+          "text": "A ClamAV engine speaks to `clamd` over its INSTREAM protocol when `PORTAL_CLAMD_HOST` is set. Its integration test runs against a real `clamd` in CI (service container) and is skipped elsewhere; CI fails if that test is skipped on the job that provides `clamd`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo17.py::test_ac_3"
@@ -2371,7 +2375,7 @@
           "text": "A complete Swedish dictionary with the same typed shape as English; the i18n completeness test fails on any missing or empty Swedish key, dropped interpolation argument or hard-coded English on the client and admin screens.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo20_sv.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo20_sv.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2396,7 +2400,7 @@
           "text": "Dates, numbers and currencies render with Swedish formats in the interface (pure formatter tests).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo20_formats.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo20_formats.test.ts",
             "expect": "exit 0"
           }
         }
@@ -2709,7 +2713,7 @@
           "text": "The project workspace has tabs for Requirements, Findings, Documents, Conversation, PRD and Approvals, each with loading, empty and error states.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo23_workspace.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo23_workspace.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2718,7 +2722,7 @@
           "text": "The requirements editor edits statement, area, priority and status, offering only the legal next statuses; each requirement shows its status label, source and evidence quote with a link to the message or document; a failed save restores the previous value and explains why.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo23_requirements.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo23_requirements.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2727,7 +2731,7 @@
           "text": "Findings can be filtered by type and status and resolved, accepted or dismissed with a note; dismissing requires a note.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo23_findings.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo23_findings.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2736,7 +2740,7 @@
           "text": "The PRD tab renders Markdown as sanitised React (a test renders `<script>` and an `onerror` attribute and asserts neither becomes markup), offers generate and regenerate, lists versions with hash and time, and shows the changed requirements between two versions.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo23_prd.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo23_prd.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2745,7 +2749,7 @@
           "text": "The approvals tab offers internal approve or reject with a note and request for information with a message, and shows a status timeline (draft, internal review, client review, approved); the buttons follow the transitions the backend allows and are disabled otherwise.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo23_approvals.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo23_approvals.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2754,7 +2758,7 @@
           "text": "The documents tab lists every document with scan verdict, extraction state and a download action enabled only for clean documents; the conversation tab shows the transcript with speakers and timestamps and marks voice turns.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo23_documents.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo23_documents.test.ts",
             "expect": "exit 0"
           }
         }
@@ -2816,7 +2820,7 @@
           "text": "The review page renders the PRD read-only with a visible status label on every requirement and a plain-language legend for confirmed, assumed and unresolved.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo24_review.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo24_review.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2825,7 +2829,7 @@
           "text": "Each assumption has confirm and reject controls with feedback; the outcome is recorded on the server and reflected on the page.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo24_assumptions.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo24_assumptions.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2834,7 +2838,7 @@
           "text": "Request amendment lets the client pick a requirement and describe the change; the page then says the request is with the organisation and locks further edits for that version.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo24_amend.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo24_amend.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2843,7 +2847,7 @@
           "text": "Approval is an explicit two-step action: a dialog lists the open items that will be recorded as exceptions, the client confirms, and the success state shows the version, the time and what happens next.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo24_approve.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo24_approve.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2852,7 +2856,7 @@
           "text": "After approval the client can still request a change, which opens a new request without altering the approved version.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo24_after.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo24_after.test.ts",
             "expect": "exit 0"
           }
         },
@@ -2861,7 +2865,7 @@
           "text": "The page passes axe-core, works at 360 px and on desktop, and the long document is navigable by its headings.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo24_a11y.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo24_a11y.test.ts",
             "expect": "exit 0"
           }
         }
@@ -2972,7 +2976,7 @@
           "text": "The project workspace has a Handover tab that offers the JSON and ZIP downloads, disables both with the reason while no approved version exists, and downloads through the API bridge.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo25_export.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo25_export.test.ts",
             "expect": "exit 0"
           }
         }
@@ -3161,7 +3165,7 @@
           "text": "Cross-site request forgery: every state-changing browser route under `/api/*` requires the `Origin` header to equal the deployment origin and a double-submit cookie token equal to the request header; a missing or mismatched value is 403 and changes nothing.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo27_csrf.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo27_csrf.test.ts",
             "expect": "exit 0"
           }
         },
@@ -3183,7 +3187,7 @@
         },
         {
           "id": "AC-5",
-          "text": "Production guards at boot: `ENV=production` refuses to start with `DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.",
+          "text": "Production guards at boot: `PORTAL_ENV=production` refuses to start with `PORTAL_DEBUG`, with the fake model provider, with a permissive cross-origin or forgery setting, or with a required secret missing; the container image runs as a non-root user.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo27.py::test_ac_5"
@@ -3452,7 +3456,7 @@
           "text": "The admin usage page shows model calls and cost estimates per project, purpose and day, and the queue's oldest waiting job and dead letters.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo29_usage.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo29_usage.test.ts",
             "expect": "exit 0"
           }
         }
@@ -3516,7 +3520,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `DEBUG` environment migrates freely (one test per case).",
+          "text": "Migrations run at boot only from the default branch: on Render (`RENDER_GIT_BRANCH` present) a build that is not `main` with pending migrations refuses to boot; a missing branch variable fails closed; a `PORTAL_DEBUG` environment migrates freely (one test per case).",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo30.py::test_ac_1"
@@ -3749,7 +3753,7 @@
         },
         {
           "id": "AC-2",
-          "text": "The harness replays scripted interviews (personas with known facts, seeded contradictions and deliberately vague answers, in English and in Swedish with English technical terms) through the real interview pipeline with a provider chosen by flag: with the fake provider it is deterministic and runs in CI; with the live provider it runs only behind `RUN_LLM_EVAL=1` under a hard cost cap.",
+          "text": "The harness replays scripted interviews (personas with known facts, seeded contradictions and deliberately vague answers, in English and in Swedish with English technical terms) through the real interview pipeline with a provider chosen by flag: with the fake provider it is deterministic and runs in CI; with the live provider it runs only behind `PORTAL_RUN_LLM_EVAL=1` under a hard cost cap.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo32.py::test_ac_2"
@@ -4149,7 +4153,7 @@
         },
         {
           "id": "AC-5",
-          "text": "Recording is off: no room is recorded or egressed unless `VOICE_RECORDING_ENABLED` is set, changing it writes an audit event, and each voice minute's usage and cost are recorded in the model-call ledger.",
+          "text": "Recording is off: no room is recorded or egressed unless `PORTAL_VOICE_RECORDING_ENABLED` is set, changing it writes an audit event, and each voice minute's usage and cost are recorded in the model-call ledger.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo36.py::test_ac_5"
@@ -4308,7 +4312,7 @@
           "text": "Voice controls: start, end, mute, unmute, interrupt, and a clear listening, thinking or speaking indicator; a denied microphone permission explains how to fix it and leaves the text interview usable.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo38_voice.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo38_voice.test.ts",
             "expect": "exit 0"
           }
         },
@@ -4317,7 +4321,7 @@
           "text": "Before the first voice turn the client sees the recording and retention statement and gives voice consent; text remains available at every point.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo38_consent.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo38_consent.test.ts",
             "expect": "exit 0"
           }
         },
@@ -4326,7 +4330,7 @@
           "text": "Switching between voice and text inside one session keeps the transcript and the coverage; a dropped connection reconnects and restores the transcript.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo38_switch.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo38_switch.test.ts",
             "expect": "exit 0"
           }
         },
@@ -4342,7 +4346,7 @@
           "text": "The spoken conversation is captioned live and the controls pass axe-core.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo38_a11y.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo38_a11y.test.ts",
             "expect": "exit 0"
           }
         }
@@ -4675,7 +4679,7 @@
           "text": "Internal review of the architecture: choose or switch the catalogue entry, edit the notes, regenerate, approve or reject with a note; every change is audited and versioned.",
           "check": {
             "type": "command",
-            "ref": "cd frontend && node --test tests/wo43_arch_review.test.ts",
+            "ref": "cd frontend && node --import tsx --test tests/wo43_arch_review.test.ts",
             "expect": "exit 0"
           }
         },

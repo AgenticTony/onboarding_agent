@@ -58,7 +58,7 @@ Five principles carry the design:
 | Scanning | Structural rules and YARA always; ClamAV when configured | Runs anywhere without another service | A scanning API: client documents would leave the product |
 | Observability | Sentry for errors, traces and logs; JSON logs to stdout | One tool the owner already runs | A separate OpenTelemetry backend |
 | Hosting | Vercel (application, `fra1`), Render (API, Frankfurt), Supabase (EU region) | Cheapest set that keeps compute and data in the EU | Azure: deferred by the owner for cost |
-| Tests | pytest on SQLite and Postgres; Node's test runner; Playwright | Three legs that each prove a different thing (§13) | A single leg: either slow or blind |
+| Tests | pytest on SQLite and Postgres; Node's built-in test runner with `tsx` as its loader; Playwright | Three legs that each prove a different thing (§13) | A single leg: either slow or blind |
 
 ---
 
@@ -91,10 +91,15 @@ frontend/
   src/i18n/  tests/ (Node)  e2e/ (Playwright)
 voice/                 spike/ (M2 entry) · agent/
 ops/  docs/  legal/  scripts/
+graphify-out/         knowledge graph of the repository; local only, never committed (ADR-025)
 .factory/              tasks.json · project.yaml · baselines.json
 ```
 
 Routers live at `backend/app/api/v1/`; a migration is a file under `backend/alembic/versions/`; the policies for every tenant table live in `backend/app/core/rls/` and nowhere else.
+
+### Configuration
+
+Every setting the application owns is a field of one `Settings` class (pydantic-settings) with the prefix `PORTAL_`: `PORTAL_ENV`, `PORTAL_DEBUG`, `PORTAL_LLM_PROVIDER`, `PORTAL_TEST_DATABASE_URL` and so on. A key that matches no setting is refused when it comes from the environment file. pydantic-settings ignores a misspelled variable in the process environment (**checked** against its documentation on 2026-12-13), so boot adds its own guard: any `PORTAL_*` variable that matches no setting stops the application and names the variable and the nearest setting. Variables owned by other tools keep their names (`ANTHROPIC_API_KEY`, `SENTRY_DSN`, `RENDER_GIT_BRANCH`, `NEXT_TELEMETRY_DISABLED`) and are never defined under the prefix. The frontend's one server-side setting follows the same rule (`PORTAL_API_BASE_URL`). See ADR-026.
 
 ---
 
@@ -338,7 +343,7 @@ Three legs, each proving something the others cannot.
 | Leg | Runs | Proves | Does not prove |
 |---|---|---|---|
 | Unit and API on SQLite | Locally and in CI, always, offline | Application logic, state machines, validation, API behaviour, extraction rules against recorded responses | Isolation: SQLite has no row-level security |
-| Integration on Postgres | In CI on a service container (required); locally through Docker or the Supabase CLI when `TEST_DATABASE_URL` is set | Row-level security against two organisations and a client principal, migrations, queue claims, append-only audit | Anything visual |
+| Integration on Postgres | In CI on a service container (required); locally through Docker or the Supabase CLI when `PORTAL_TEST_DATABASE_URL` is set | Row-level security against two organisations and a client principal, migrations, queue claims, append-only audit | Anything visual |
 | End-to-end on a test deployment | In CI on merge and on demand (Playwright) | The journeys a user actually makes, on desktop and mobile, with a scripted model | Real email delivery, real model behaviour |
 
 Rules that keep the legs honest:
@@ -347,6 +352,7 @@ Rules that keep the legs honest:
 - `conftest.py` is the only place the test database is chosen and refuses any database whose name does not end in `_test` or `_ci`.
 - Contract tests live in `backend/tests/test_woNN.py` and are written red first.
 - No test reaches a paid API. Live smoke and evaluation runs are opt-in behind environment flags.
+- Frontend tests run on Node's built-in runner with `tsx` as the loader. Node's own type stripping does not load `.tsx` files and ignores `tsconfig` path aliases (**checked** against its documentation on 2026-12-13), so without the loader no test could import a component (ADR-027).
 - Fixtures are invented. Nothing from a real client enters the repository.
 
 ---
