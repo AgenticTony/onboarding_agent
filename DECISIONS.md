@@ -35,6 +35,7 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-027](#adr-027--frontend-tests-run-on-nodes-test-runner-through-tsx) | Frontend test runner | decided 2026-12-13 |
 | [ADR-028](#adr-028--vercel-configuration-lives-in-frontend) | Where `vercel.json` lives | decided 2026-12-14 |
 | [ADR-029](#adr-029--httpx2-is-the-http-client) | HTTP client | decided 2026-12-14 |
+| [ADR-030](#adr-030--production-is-the-default-environment) | Default environment | decided 2026-12-14 |
 
 ---
 
@@ -317,3 +318,13 @@ One record per decision that shaped the product: what was decided, why, and what
 **Because.** FastAPI 0.168 depends on Starlette 1.10, whose test client is written against `httpx2` and deprecates `httpx`. The WO-02 session hit the deprecation and read it in the installed source. Choosing `httpx2` now avoids a migration when the fallback is removed.
 
 **Consequences.** Every later order that makes an HTTP call uses `httpx2`.
+
+### ADR-030 — Production is the default environment
+
+**Status:** decided 2026-12-14.
+
+**Decision.** `PORTAL_ENV` defaults to `production`. `dev` and `test` are opt-in.
+
+**Because.** With `dev` as the default, a deployment that forgets the variable boots in development mode: the API reference is served, and later, when settings are required in production, none of them is enforced. The WO-02 session raised this as its call; the side that fails loudly is the one that treats an unset environment as production.
+
+**Consequences.** A developer sets `PORTAL_ENV=dev` in `backend/.env` to run locally; the README says so. The production image serves no API reference unless told to.

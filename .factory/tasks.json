@@ -105,7 +105,8 @@
           ".factory/baselines.json",
           "backend/app/__init__.py",
           "backend/app/api/__init__.py",
-          "backend/app/core/__init__.py"
+          "backend/app/core/__init__.py",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -119,7 +120,7 @@
         },
         {
           "id": "AC-2",
-          "text": "Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`. A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
+          "text": "Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`, and the default environment is `production`: `dev` and `test` are opt-in, so a deployment that forgets the variable fails closed (ADR-030). A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_2"

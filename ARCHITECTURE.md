@@ -101,6 +101,8 @@ Routers live at `backend/app/api/v1/`; a migration is a file under `backend/alem
 
 Every setting the application owns is a field of one `Settings` class (pydantic-settings) with the prefix `PORTAL_`: `PORTAL_ENV`, `PORTAL_DEBUG`, `PORTAL_LLM_PROVIDER`, `PORTAL_TEST_DATABASE_URL` and so on. A key that matches no setting is refused when it comes from the environment file. pydantic-settings ignores a misspelled variable in the process environment (**checked** against its documentation on 2026-12-13), so boot adds its own guard: any `PORTAL_*` variable that matches no setting stops the application and names the variable and the nearest setting. Variables owned by other tools keep their names (`ANTHROPIC_API_KEY`, `SENTRY_DSN`, `RENDER_GIT_BRANCH`, `NEXT_TELEMETRY_DISABLED`) and are never defined under the prefix. The frontend's one server-side setting follows the same rule (`PORTAL_API_BASE_URL`). See ADR-026.
 
+The default environment is `production`; `dev` and `test` are opt-in through `PORTAL_ENV`. A deployment that forgets the variable therefore fails closed: no API reference, and every setting required in production is enforced (ADR-030).
+
 ---
 
 ## 4. Identity, tenancy and access control
