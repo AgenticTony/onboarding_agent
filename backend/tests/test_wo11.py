@@ -1,11 +1,12 @@
-"""Contract tests for WO-11 Slice S1: the discovery engine's static half.
+"""Contract tests for WO-11: the discovery engine's static half.
 
 ``test_ac_1`` … ``test_ac_6`` mirror the acceptance criteria of
-``BUILD-ORDER.md`` §WO-11 (Slice S1: AC-1, AC-2, AC-3, AC-6) one for one,
-at the exact node ids the contract names. The Postgres-only live proof
-(``test_ac_6_postgres``) skips itself on the SQLite leg — its base test
-passes on both — while the Postgres leg runs every one of them and
-refuses any skip at all (WO-04 AC-8's JUnit guard).
+``BUILD-ORDER.md`` §WO-11 one for one, at the exact node ids the
+contract names (Slice S1 built AC-1, AC-2, AC-3, AC-6; Slice S2 adds
+AC-4 and AC-5). The Postgres-only live proof (``test_ac_6_postgres``)
+skips itself on the SQLite leg — its base test passes on both — while
+the Postgres leg runs every one of them and refuses any skip at all
+(WO-04 AC-8's JUnit guard).
 
 What each criterion proves here:
 
@@ -27,6 +28,24 @@ What each criterion proves here:
   organisation, a project member reads their project and updates only
   the confirmation columns — enforced by a database trigger that also
   stamps the confirmer — and findings stay invisible to clients.
+* AC-4 — ``plan_next`` prefers open contradictions, then uncovered
+  essential slots, then the partial slots of partial areas; never
+  re-targets a slot the preceding turn covered ("the last two turns"
+  being the exchange being planned plus the turn before it); the reply
+  mentions an open contradiction first, then an open clarification,
+  each mention carrying its ``finding_id``; the plan is deterministic
+  under any permutation of the inputs, with no clock and no chance
+  anywhere in the module's syntax tree; and the inputs are validated at
+  the boundary — a raw row or a string-attribute object is refused,
+  never half-read.
+* AC-5 — ``can_complete`` is the single completion gate: true only with
+  every essential slot settled and no open contradiction, consistent
+  with coverage's own missing list (the empty direction can fail),
+  refusing every input shape it cannot validate, and the only
+  definition of completion in ``backend/app/`` — claimed in interview
+  or discovery context so a sibling order's job doneness cannot trip
+  the proof — with no caller until WO-14 extends it to the interview
+  API.
 
 The application imports sit inside the test functions on purpose: each
 criterion names its own missing thing, and the red run must show each
@@ -804,6 +823,832 @@ def test_ac_3() -> None:
                                        if actor != "job" else None)
     with pytest.raises(TypeError):
         published[(None, "proposed")] = frozenset()  # type: ignore[index]
+
+
+# --- WO-11 Slice S2: the turn planner and the completion gate ------------
+
+
+def _snapshot_states(
+        states: dict[str, str], default: str = "covered") -> object:
+    """Build a snapshot whose slots hold exactly the given states.
+
+    Args:
+        states: The slot ids whose state differs from *default*, mapped
+            to ``covered``, ``partial``, ``unresolved`` or
+            ``unaddressed``. Every key must name a slot of framework
+            v1: a mistyped id would silently mean ``covered`` and make
+            "X is not on the agenda" assertions pass for the wrong
+            reason, so the helper refuses it.
+        default: The state every unlisted slot holds; ``covered``
+            builds a nearly settled project, ``unaddressed`` an
+            untouched one.
+
+    Returns:
+        The ``CoverageSnapshot``: a covered slot from a confirmed
+        requirement, a partial one from a proposed requirement, an
+        unresolved one from an unresolved question, an unaddressed one
+        from nothing at all.
+    """
+    from app.discovery.framework import v1
+
+    known_slot_ids = {
+        slot.slot_id
+        for area in v1.FRAMEWORK_V1.areas
+        for slot in area.slots
+    }
+    unknown = set(states) - known_slot_ids
+    assert not unknown, (
+        f"slot ids no framework v1 slot carries: {sorted(unknown)}"
+    )
+    requirements: list[object] = []
+    questions: list[object] = []
+    for area in v1.FRAMEWORK_V1.areas:
+        for slot in area.slots:
+            state = states.get(slot.slot_id, default)
+            if state == "covered":
+                requirements.append(
+                    _requirement(slot.slot_id, "confirmed", area.area_id))
+            elif state == "partial":
+                requirements.append(
+                    _requirement(slot.slot_id, "proposed", area.area_id))
+            elif state == "unresolved":
+                questions.append(
+                    _question(slot.slot_id, "unresolved", area.area_id))
+            elif state != "unaddressed":
+                raise AssertionError(f"unknown state {state!r} in helper")
+    return _snapshot(v1.FRAMEWORK_V1, requirements, questions)
+
+
+def _finding(finding_type: str, status: str = "open",
+             slot_id: str | None = None,
+             finding_id: str | None = None) -> object:
+    """Build one planner finding input record.
+
+    Args:
+        finding_type: One of the seven finding types of PRD §4.3.
+        status: ``open``, ``resolved`` or ``dismissed``.
+        slot_id: The slot the finding is about, or ``None`` for a
+            project-level finding.
+        finding_id: The finding's identifier, when the caller has one;
+            what lets the phrasing layer tell two findings of one type
+            on one slot apart.
+
+    Returns:
+        A ``PlannerFinding`` input record.
+    """
+    from app.discovery.planner import PlannerFinding
+
+    return PlannerFinding(
+        finding_type=finding_type, status=status, slot_id=slot_id,
+        finding_id=finding_id)
+
+
+def _planner_forbidden_uses(path: Path) -> list[str]:
+    """Return every clock read or chance draw in the planner's AST.
+
+    Walks the module's syntax tree — a word in a comment proves nothing
+    either way — binding-aware, so an import alias cannot smuggle a
+    banned name in (``import random as rnd``, ``from datetime import
+    datetime as dt``, ``from uuid import uuid4 as mint``). Flagged:
+    every import of the clock and chance modules (``datetime``,
+    ``time``, ``random``, ``secrets``) and of the chance functions
+    they export, any call through one of those bindings, ``os.urandom``
+    and the id-minting calls ``uuid.uuid4`` / ``uuid.uuid1`` however
+    bound. The ``uuid`` import itself is not banned — the module
+    parses existing ids, it must never mint one.
+
+    Args:
+        path: The planner module to read.
+
+    Returns:
+        The offending uses, as ``file:line: what`` strings.
+    """
+    banned_roots = {"datetime", "time", "random", "secrets"}
+    minted_calls = {"uuid4", "uuid1"}
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    # names the module binds to banned modules or minting functions
+    banned_locals: set[str] = set()
+    uuid_locals: set[str] = set()
+    uses: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                local = alias.asname or root
+                if root in banned_roots:
+                    banned_locals.add(local)
+                    uses.append(
+                        f"{path.name}:{node.lineno}: import {alias.name}")
+                elif root == "uuid":
+                    uuid_locals.add(local)
+        elif isinstance(node, ast.ImportFrom):
+            module_root = (node.module or "").split(".")[0]
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if module_root in banned_roots or (
+                        module_root == "uuid"
+                        and alias.name in minted_calls):
+                    banned_locals.add(local)
+                    uses.append(
+                        f"{path.name}:{node.lineno}: from {node.module}"
+                        f" import {alias.name}")
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name):
+                if func.id in banned_locals or func.id in banned_roots \
+                        or func.id in minted_calls:
+                    uses.append(
+                        f"{path.name}:{node.lineno}: call {func.id}(...)")
+            elif isinstance(func, ast.Attribute) \
+                    and isinstance(func.value, ast.Name):
+                root = func.value.id
+                if root in banned_locals or root in banned_roots or (
+                        root in uuid_locals | {"uuid"}
+                        and func.attr in minted_calls) or (
+                        root == "os" and func.attr == "urandom"):
+                    uses.append(
+                        f"{path.name}:{node.lineno}: call"
+                        f" {root}.{func.attr}(...)")
+    return uses
+
+
+def _plan(coverage: object, recent_slots: tuple[str, ...] = (),
+          findings: tuple[object, ...] = ()) -> object:
+    """Run ``plan_next`` over the given inputs.
+
+    Args:
+        coverage: The ``CoverageSnapshot`` to plan from.
+        recent_slots: The slots the preceding turn targeted.
+        findings: The finding records.
+
+    Returns:
+        The ``TurnPlan``.
+    """
+    from app.discovery.planner import plan_next
+
+    return plan_next(coverage, recent_slots, findings)
+
+
+def test_ac_4() -> None:
+    """AC-4: the planner prefers, protects, mentions and stays put.
+
+    The preference order one layer at a time (open contradictions, then
+    uncovered essential slots, then the partial slots of partial
+    areas); the two-turn rule at its boundary — a covered slot the
+    preceding turn targeted is never re-targeted, anything earlier is
+    eligible again, and a partial slot is never protected; the mention
+    order — an open contradiction first, then an open clarification,
+    and never a resolved or dismissed finding; determinism under
+    permutation of every input; degenerate inputs as ordinary cases;
+    and the module text itself free of any clock or chance source.
+    """
+    from pydantic import ValidationError
+
+    # --- the module: no clock read, no chance source ---------------------
+    # The import scan of test_ac_2 cannot see a forbidden *use* of the
+    # standard library, so this walks the planner's own syntax tree:
+    # no import of a clock or chance module, no call on one, and no
+    # os.urandom — a word in a comment proves nothing either way.
+    uses = _planner_forbidden_uses(DISCOVERY_DIR / "planner.py")
+    assert not uses, (
+        f"planner.py reads the wall clock or draws from chance: {uses}"
+    )
+
+    # --- the preference order, one layer at a time ----------------------
+    # a contradiction outranks an uncovered essential slot, both as a
+    # mention and as the turn's first slot
+    snapshot = _snapshot_states({"core_functions": "unaddressed"})
+    plan = _plan(snapshot, (), (_finding("contradiction",
+                                         slot_id="key_features"),))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["key_features", "core_functions"], (
+        "an open contradiction must be addressed before an uncovered"
+        " essential slot"
+    )
+    assert [f.finding_type for f in  # type: ignore[attr-defined,union-attr]
+            plan.must_mention] == ["contradiction"]
+    # with no contradiction, an uncovered essential slot comes before a
+    # partial area's partial slot
+    snapshot = _snapshot_states({"core_functions": "unaddressed",
+                                 "cost_of_inaction": "partial"})
+    plan = _plan(snapshot)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["core_functions", "cost_of_inaction"], (
+        "an uncovered essential slot must be addressed before the"
+        " partial slot of a partial area"
+    )
+    # with nothing essential missing, a partial area is addressed
+    snapshot = _snapshot_states({"cost_of_inaction": "partial"})
+    plan = _plan(snapshot)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["cost_of_inaction"]
+    # two open contradictions on different slots: the one earlier in
+    # framework order comes first, in the agenda and in the mentions
+    snapshot = _snapshot_states({})
+    plan = _plan(snapshot, (), (
+        _finding("contradiction", slot_id="core_functions"),
+        _finding("contradiction", slot_id="problem_statement"),
+    ))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["problem_statement", "core_functions"]
+    assert [f.slot_id for f in  # type: ignore[attr-defined,union-attr]
+            plan.must_mention] == ["problem_statement", "core_functions"]
+
+    # --- the two-turn rule at its boundary --------------------------------
+    # "the last two turns" are the exchange being planned and the turn
+    # before it; recent_slots carries exactly that preceding turn's
+    # targets, so a covered slot it names is protected and a slot not
+    # carried — targeted two turns ago, three, any distance — is not
+    snapshot = _snapshot_states({})
+    contradiction = (_finding("contradiction", slot_id="key_features"),)
+    plan = _plan(snapshot, (), contradiction)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["key_features"], (
+        "a slot not in the previous turn's targets is eligible"
+    )
+    assert list(plan.do_not_ask_again) == []  # type: ignore[attr-defined]
+    plan = _plan(snapshot, ("key_features",), contradiction)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == [], "a covered slot targeted one turn ago must not be re-targeted"
+    assert list(
+        plan.do_not_ask_again  # type: ignore[attr-defined]
+    ) == ["key_features"], "the protected slot must be published"
+    assert [f.slot_id for f in  # type: ignore[attr-defined,union-attr]
+            plan.must_mention] == ["key_features"], (
+        "protection suppresses re-targeting, never the mention"
+    )
+    # duplicating the recent slot changes nothing
+    plan = _plan(snapshot, ("key_features", "key_features"), contradiction)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == []
+    # another covered slot in recent_slots protects only itself
+    plan = _plan(snapshot, ("error_handling",), contradiction)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["key_features"]
+    assert list(
+        plan.do_not_ask_again  # type: ignore[attr-defined]
+    ) == ["error_handling"]
+    # a caller passing two turns of covered targets — the reading the
+    # architecture's wording could suggest — protects them all: the
+    # rule is membership in recent_slots, and over-passing fails safe
+    # (asks less, never wrongly ends the interview, never re-pesters);
+    # the contract says pass exactly the previous turn's targets
+    plan = _plan(
+        snapshot, ("key_features", "error_handling"), contradiction)
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == []
+    assert list(
+        plan.do_not_ask_again  # type: ignore[attr-defined]
+    ) == ["key_features", "error_handling"]
+    # a partial slot targeted by the preceding turn is NOT protected:
+    # it is unsettled, and the interview's job is to return to it
+    snapshot = _snapshot_states({"cost_of_inaction": "partial"})
+    plan = _plan(snapshot, ("cost_of_inaction",))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["cost_of_inaction"], (
+        "a partial slot must stay eligible even when just targeted"
+    )
+    assert list(plan.do_not_ask_again) == []  # type: ignore[attr-defined]
+
+    # --- the mention order and membership ---------------------------------
+    snapshot = _snapshot_states({})
+    plan = _plan(snapshot, (), (
+        _finding("contradiction", slot_id="key_features"),
+        _finding("ambiguity", slot_id="core_functions"),
+        _finding("ambiguity"),
+        _finding("security_privacy_risk", slot_id="error_handling"),
+        _finding("contradiction", status="resolved",
+                 slot_id="automation_processes"),
+        _finding("ambiguity", status="dismissed", slot_id="budget"),
+    ))
+    assert [
+        (f.finding_type, f.slot_id)  # type: ignore[union-attr]
+        for f in plan.must_mention  # type: ignore[attr-defined]
+    ] == [
+        ("contradiction", "key_features"),
+        ("ambiguity", "core_functions"),
+        ("ambiguity", None),
+        ("security_privacy_risk", "error_handling"),
+    ], "open contradictions first, then clarifications, then the rest;" \
+       " a finding with no slot comes last in its group; resolved and" \
+       " dismissed findings are never mentioned"
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["key_features"], "only a contradiction's slot joins the agenda"
+    # a duplicate identical record mentions twice but targets once
+    plan = _plan(snapshot, (), (
+        _finding("contradiction", slot_id="key_features"),
+        _finding("contradiction", slot_id="key_features"),
+    ))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["key_features"]
+    assert len(
+        plan.must_mention  # type: ignore[attr-defined]
+    ) == 2
+    # two findings of one type on one slot are told apart by their
+    # finding_id — the phrasing layer names the one to raise — and the
+    # id gives the mention order its final tie-break
+    plan = _plan(snapshot, (), (
+        _finding("ambiguity", slot_id="budget", finding_id="f-second"),
+        _finding("ambiguity", slot_id="budget", finding_id="a-first"),
+    ))
+    assert [f.finding_id for f in  # type: ignore[union-attr]
+            plan.must_mention] == ["a-first", "f-second"], (
+        "mentions of equal rank, slot and type must order by finding_id"
+    )
+    # a finding id arrives as a UUID or as its string — the findings
+    # table's id is a UUID — and both give the same canonical record,
+    # so a caller passing row.id straight through is not refused for
+    # the type alone and never needs to bypass validation
+    finding_uuid = uuid.uuid4()
+    from_uuid = _finding("contradiction", slot_id="key_features",
+                         finding_id=finding_uuid)
+    from_text = _finding("contradiction", slot_id="key_features",
+                         finding_id=str(finding_uuid))
+    assert from_uuid == from_text
+    plan = _plan(snapshot, (), (from_uuid,))
+    assert [f.finding_id for f in  # type: ignore[union-attr]
+            plan.must_mention] == [str(finding_uuid)], (
+        "the mention must carry the canonical string form"
+    )
+    # a project-level finding has no slot to target: it is raised
+    # through the mention alone, and the coming reply must lead with
+    # it (the gate keeps refusing while it stays open — AC-5)
+    plan = _plan(snapshot, (), (_finding("contradiction"),))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == []
+    assert [(f.finding_type, f.slot_id)  # type: ignore[union-attr]
+            for f in plan.must_mention] == [("contradiction", None)]
+
+    # --- degenerate inputs are ordinary cases -----------------------------
+    from app.discovery.framework import v1
+
+    essential_ids = [
+        slot.slot_id for area in v1.FRAMEWORK_V1.areas
+        for slot in area.slots if slot.essential
+    ]
+    # untouched project: the whole essential agenda, in framework order
+    plan = _plan(_snapshot_states({}, default="unaddressed"))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == essential_ids
+    assert list(plan.must_mention) == []  # type: ignore[attr-defined]
+    assert list(plan.do_not_ask_again) == []  # type: ignore[attr-defined]
+    # nothing left to ask: an empty agenda — whether the interview may
+    # end is the gate's judgement (AC-5), never the plan's
+    plan = _plan(_snapshot_states({}))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == []
+    assert list(plan.must_mention) == []  # type: ignore[attr-defined]
+    assert str(
+        plan.framework_version  # type: ignore[attr-defined]
+    ) == "v1"
+
+    # --- the plan is frozen, and names its framework version -------------
+    plan = _plan(_snapshot_states({"cost_of_inaction": "partial"}))
+    with pytest.raises(ValidationError, match="frozen"):
+        plan.slots_to_address = ("budget",)  # type: ignore[misc]
+
+    # --- inputs are validated ---------------------------------------------
+    with pytest.raises(ValidationError):
+        _finding("nonsense")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        _finding("contradiction", status="closed")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        _finding("contradiction", slot_id="")
+    # the snapshot helper itself refuses a mistyped slot id, which
+    # would otherwise silently mean covered
+    with pytest.raises(AssertionError, match="no framework v1 slot"):
+        _snapshot_states({"no_such_slot": "partial"})
+    snapshot = _snapshot_states({})
+    with pytest.raises(ValueError, match="no slot"):
+        _plan(snapshot, (), (_finding("contradiction",
+                                      slot_id="no_such_slot"),))
+    with pytest.raises(ValueError, match="no slot"):
+        _plan(snapshot, ("no_such_slot",))
+
+    # --- the boundary: inputs are validated, never half-read ---------------
+    # A raw row or a string-attribute object carries plain strings,
+    # and a plain string slips past an identity test — the
+    # contradiction would vanish and the gate fail open (round-1
+    # finding 1, reproduced live). Anything the adapter cannot
+    # validate stops the call; proper data passes.
+    import types
+
+    from app.models.findings import Finding
+
+    row_like = types.SimpleNamespace(
+        finding_type="contradiction", status="open",
+        slot_id="key_features")
+    with pytest.raises(ValidationError):
+        _plan(snapshot, (), (row_like,))
+    row = Finding(
+        organisation_id=uuid.uuid4(), project_id=uuid.uuid4(),
+        finding_type="contradiction", severity="high",
+        summary="two confirmed statements disagree",
+        status="open", slot_id="key_features")
+    with pytest.raises(ValidationError):
+        _plan(snapshot, (), (row,))
+    # a mapping of valid values is validated and honoured: the
+    # contradiction is addressed and mentioned
+    plan = _plan(snapshot, (), ({
+        "finding_type": "contradiction", "status": "open",
+        "slot_id": "key_features", "finding_id": "from-a-dict"},))
+    assert list(
+        plan.slots_to_address  # type: ignore[attr-defined]
+    ) == ["key_features"]
+    assert [f.finding_id for f in  # type: ignore[union-attr]
+            plan.must_mention] == ["from-a-dict"]
+    # a finding that validates but names no snapshot slot still raises
+    with pytest.raises(ValueError, match="no slot"):
+        _plan(snapshot, (), ({
+            "finding_type": "contradiction", "status": "open",
+            "slot_id": "no_such_slot"},))
+    # recent_slots is validated the same way: every entry a string
+    with pytest.raises(ValidationError):
+        _plan(snapshot, (object(),), ())
+
+    # --- determinism under permutation of every input --------------------
+    snapshot = _snapshot_states({
+        "core_functions": "unaddressed",
+        "cost_of_inaction": "partial",
+        "budget": "unresolved",
+        "success_criteria": "partial",
+    })
+    findings = (
+        _finding("contradiction", slot_id="problem_statement"),
+        _finding("contradiction", slot_id="core_functions"),
+        _finding("ambiguity", slot_id="key_features"),
+        _finding("missing_essential", slot_id="budget"),
+        _finding("security_privacy_risk", slot_id="error_handling"),
+        _finding("unclear_boundary", status="resolved",
+                 slot_id="target_launch_date"),
+        _finding("unrealistic_expectation"),
+        _finding("unclear_acceptance", status="dismissed",
+                 slot_id="success_metrics"),
+    )
+    recent = ("key_features", "error_handling")
+    baseline = _plan(snapshot, recent, findings)
+    cases = (
+        (snapshot, recent, findings),
+        (_snapshot_states({}), (), (
+            _finding("contradiction", slot_id="core_functions"),
+            _finding("contradiction", slot_id="problem_statement"),
+        )),
+    )
+    generator = random.Random(20261215)
+    comparisons = 0
+    for case_snapshot, case_recent, case_findings in cases:
+        expected = _plan(case_snapshot, case_recent, case_findings)
+        for _ in range(15):
+            shuffled_findings = list(case_findings)
+            shuffled_recent = list(case_recent)
+            generator.shuffle(shuffled_findings)
+            generator.shuffle(shuffled_recent)
+            assert _plan(
+                case_snapshot, tuple(shuffled_recent),
+                tuple(shuffled_findings)) == expected, (
+                "plan_next depends on the order of its inputs"
+            )
+            comparisons += 1
+    assert comparisons >= 20, "the permutation attack must run wide"
+    # the second case, stated the other way around, gives the same plan
+    assert _plan(_snapshot_states({}), (), (
+        _finding("contradiction", slot_id="problem_statement"),
+        _finding("contradiction", slot_id="core_functions"),
+    )) == _plan(*cases[1])
+    # one-shot iterables are consumed once and correctly
+    assert _plan(
+        snapshot, iter(recent),
+        (finding for finding in findings)) == baseline
+
+
+# Names a function may not carry when it is not the one completion
+# gate, split by how strongly they claim. Domain shapes name the
+# interview or discovery (or the gate itself) and count as a claim
+# anywhere. Generic shapes — the predicates and mark-verbs an endpoint
+# takes — count only inside an interview or discovery context: a
+# module path that names one, or a docstring that names the interview,
+# discovery or completion. That is what keeps a sibling order's
+# ``is_done`` on a job from tripping the scan while a hidden second
+# gate still cannot hide: a job's doneness says nothing about the
+# interview's.
+DOMAIN_NAME_PARTS = (
+    "interview_complete", "interview_finished", "interview_done",
+    "interview_over", "complete_interview", "end_interview",
+    "finish_interview", "discovery_complete", "discovery_finished",
+    "discovery_done", "discovery_over", "complete_discovery",
+    "end_discovery", "finish_discovery", "completion_gate",
+    "complete_gate", "finish_gate",
+)
+GENERIC_NAME_PARTS = (
+    "is_complete", "is_finished", "is_done", "is_over", "can_complete",
+    "can_finish", "may_complete", "may_finish", "should_complete",
+    "should_finish", "ready_to_complete", "ready_to_finish",
+    "mark_complete", "mark_finished", "mark_done",
+)
+COMPLETION_DOCSTRING_PHRASES = (
+    "completion gate", "the interview may end", "interview is complete",
+    "interview is finished", "interview is over", "interview may complete",
+    "decides completion", "decide completion",
+)
+
+
+def _gate_scan(app_dir: Path) -> tuple[list[str], list[str]]:
+    """Scan an application tree for gate definitions and completion claims.
+
+    Args:
+        app_dir: The ``app`` directory whose Python files to walk.
+
+    Returns:
+        ``(gate_definitions, claimers)`` — the module paths that define
+        a function named ``can_complete``, and every other function
+        that claims completion: a domain-shaped name anywhere, a
+        generic completion name inside an interview or discovery
+        context (module path, name, or a docstring naming the
+        interview, discovery or completion), or a docstring that states
+        one of the claim phrases outright.
+    """
+    gate_definitions: list[str] = []
+    claimers: list[str] = []
+    for path in sorted(app_dir.rglob("*.py")):
+        relative = str(path.relative_to(app_dir))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        in_domain_path = "interview" in relative or "discovery" in relative
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            where = f"{relative}:{node.lineno}: {node.name}"
+            if node.name == "can_complete":
+                gate_definitions.append(relative)
+                continue
+            docstring = (ast.get_docstring(node) or "").lower()
+            lowered_name = node.name.lower()
+            if any(part in lowered_name for part in DOMAIN_NAME_PARTS):
+                claimers.append(where)
+                continue
+            if any(part in lowered_name for part in GENERIC_NAME_PARTS):
+                in_context = (
+                    in_domain_path
+                    or "interview" in lowered_name
+                    or "discovery" in lowered_name
+                    or any(word in docstring
+                           for word in ("interview", "discovery",
+                                        "completion"))
+                )
+                if in_context:
+                    claimers.append(where)
+                    continue
+            if any(phrase in docstring
+                   for phrase in COMPLETION_DOCSTRING_PHRASES):
+                claimers.append(
+                    f"{relative}:{node.lineno}: docstring of {node.name}")
+    return gate_definitions, claimers
+
+
+def test_ac_5(tmp_path: Path) -> None:
+    """AC-5: one completion gate, and nothing else decides completion.
+
+    The truth table of the gate — every essential slot settled and no
+    open contradiction — including the decisions the order leaves open:
+    an open ``missing_essential`` finding does not block (coverage, not
+    finding hygiene, is the authority on what is missing), and no
+    finding type but a contradiction blocks at all. The consistency
+    property with coverage's own missing list, over seeded snapshots,
+    with the direction that can fail pinned concretely. The gate's own
+    boundary: a raw row or a string-attribute object is refused, never
+    half-read, so no input shape can hide an open contradiction. And a
+    source-level proof over ``backend/app/``: exactly one definition
+    named ``can_complete``, nothing else claiming completion by name or
+    docstring — in interview or discovery context, so a sibling
+    order's job doneness cannot trip it — and no caller anywhere yet.
+    """
+    from app.discovery.framework import v1
+    from app.discovery.planner import can_complete
+
+    # --- the truth table ---------------------------------------------------
+    # every essential slot explicitly unresolved, optionals unaddressed:
+    # completable — an optional slot never blocks
+    requirements: list[object] = []
+    questions: list[object] = []
+    for area in v1.FRAMEWORK_V1.areas:
+        for slot in area.slots:
+            if slot.essential:
+                questions.append(
+                    _question(slot.slot_id, "unresolved", area.area_id))
+    unresolved_snapshot = _snapshot(
+        v1.FRAMEWORK_V1, requirements, questions)
+    assert can_complete(unresolved_snapshot, ())
+    settled = _snapshot_states({})
+
+    # one essential partial, or unaddressed: not completable
+    assert not can_complete(
+        _snapshot_states({"success_criteria": "partial"}), ())
+    assert not can_complete(
+        _snapshot_states({"success_criteria": "unaddressed"}), ())
+    # every essential covered, one open contradiction: not completable;
+    # resolved or dismissed: completable again
+    assert not can_complete(
+        settled, (_finding("contradiction", slot_id="budget"),))
+    assert can_complete(
+        settled, (_finding("contradiction", status="resolved",
+                           slot_id="budget"),))
+    assert can_complete(
+        settled, (_finding("contradiction", status="dismissed",
+                           slot_id="budget"),))
+    # an open missing_essential finding over a settled snapshot does
+    # not block: coverage says nothing is missing, so the record is
+    # stale bookkeeping, not a fact about the project
+    assert can_complete(
+        settled, (_finding("missing_essential", slot_id="budget"),))
+    # the other judgement types never block either
+    assert can_complete(
+        settled, (
+            _finding("ambiguity", slot_id="budget"),
+            _finding("security_privacy_risk", slot_id="budget"),
+            _finding("unclear_boundary"),
+        ))
+    # an untouched project is far from completable
+    assert not can_complete(_snapshot_states({}, default="unaddressed"), ())
+
+    # --- the gate is consistent with coverage's own missing list ----------
+    # can_complete true always implies an empty missing list; the
+    # converse fails — an empty missing list with an open contradiction
+    # is not completable — which the can_complete docstring states as
+    # the one direction that can fail
+    every_slot_id = [
+        slot.slot_id for area in v1.FRAMEWORK_V1.areas
+        for slot in area.slots
+    ]
+    essential_ids = [
+        slot.slot_id for area in v1.FRAMEWORK_V1.areas
+        for slot in area.slots if slot.essential
+    ]
+    generator = random.Random(20261216)
+    completable = 0
+    blocked = 0
+    for _ in range(30):
+        # most essentials settle; a few are perturbed so both gate
+        # outcomes occur, and a few settle as explicitly unresolved
+        states: dict[str, str] = {
+            slot_id: generator.choice(("partial", "unaddressed",
+                                       "unresolved"))
+            for slot_id in generator.sample(
+                essential_ids, generator.randint(0, 4))
+        }
+        for slot_id in generator.sample(essential_ids,
+                                        generator.randint(0, 3)):
+            states.setdefault(slot_id, "unresolved")
+        seeded_snapshot = _snapshot_states(states)
+        seeded_findings = tuple(
+            _finding(
+                generator.choice(sorted(FINDING_TYPES)),
+                generator.choice(("open", "resolved", "dismissed")),
+                generator.choice(every_slot_id),
+            )
+            for _ in range(generator.randint(0, 5))
+        )
+        # the gate is exactly the documented condition...
+        expected = (
+            not seeded_snapshot.missing_essential_slots  # type: ignore[attr-defined]
+            and not any(
+                str(finding.status) == "open"  # type: ignore[union-attr]
+                and str(finding.finding_type) == "contradiction"  # type: ignore[union-attr]
+                for finding in seeded_findings
+            )
+        )
+        assert can_complete(seeded_snapshot, seeded_findings) == expected
+        # ...and a true gate always means coverage itself is settled
+        if can_complete(seeded_snapshot, seeded_findings):
+            completable += 1
+            assert seeded_snapshot.missing_essential_slots == (), (  # type: ignore[attr-defined]
+                "a true gate with essential slots still missing"
+            )
+        else:
+            blocked += 1
+    assert completable >= 3, "the seeded property never saw a completable case"
+    assert blocked >= 3, "the seeded property never saw a blocked case"
+    assert settled.missing_essential_slots == ()  # type: ignore[attr-defined]
+    assert not can_complete(
+        settled, (_finding("contradiction"),)), (
+        "an empty missing list alone must not complete the interview"
+    )
+
+    # --- findings are validated here too -----------------------------------
+    with pytest.raises(ValueError, match="no slot"):
+        can_complete(settled, (_finding("contradiction",
+                                        slot_id="no_such_slot"),))
+
+    # --- the gate's own boundary: refused, never half-read -----------------
+    # The round-1 review reproduced the failure live: a row's plain
+    # string status slipped past the identity test and the gate said
+    # True over an open contradiction. No input shape may do that.
+    import types
+
+    from pydantic import ValidationError
+
+    from app.models.findings import Finding
+
+    row_like = types.SimpleNamespace(
+        finding_type="contradiction", status="open", slot_id="budget")
+    with pytest.raises(ValidationError):
+        can_complete(settled, (row_like,))
+    row = Finding(
+        organisation_id=uuid.uuid4(), project_id=uuid.uuid4(),
+        finding_type="contradiction", severity="high",
+        summary="two confirmed statements disagree",
+        status="open", slot_id="budget")
+    with pytest.raises(ValidationError):
+        can_complete(settled, (row,))
+    # a mapping of valid values is validated and the gate sees the
+    # contradiction: the boundary accepts proper data, and proper data
+    # can no more hide an open contradiction than a record can
+    assert not can_complete(settled, ({
+        "finding_type": "contradiction", "status": "open",
+        "slot_id": "budget"},))
+
+    # --- the single gate: one definition, no rival, no caller yet ---------
+    # WO-14 (the interview API) MUST extend this section when it lands:
+    # the end-point that ends an interview has to call
+    # ``app.discovery.planner.can_complete``, and the no-caller
+    # assertion below must become "every completion-named function
+    # calls the gate". Until then: exactly one definition, nothing
+    # else claiming completion, and no caller at all.
+    for path in sorted((BACKEND / "app").rglob("*.py")):
+        relative = str(path.relative_to(BACKEND))
+        if relative != "app/discovery/planner.py":
+            text = path.read_text(encoding="utf-8")
+            assert "can_complete" not in text, (
+                f"{relative} names can_complete: the completion gate has"
+                " exactly one home, app/discovery/planner.py"
+            )
+    gate_definitions, claimers = _gate_scan(BACKEND / "app")
+    assert gate_definitions == ["discovery/planner.py"], (
+        f"can_complete must be defined exactly once, in the planner:"
+        f" {gate_definitions}"
+    )
+    assert not claimers, (
+        "functions besides the gate claim completion by name or"
+        f" docstring: {claimers}"
+    )
+
+    # --- the scan is context-scoped, and a second gate cannot hide -------
+    # on a planted tree: a job's is_done is none of the gate's
+    # business, while verb-first and generic names in interview or
+    # discovery context are claims wherever they sit
+    jobs_dir = tmp_path / "app" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    (jobs_dir / "models.py").write_text(
+        "class Job:\n"
+        "    def is_done(self) -> bool:\n"
+        '        "Return whether this job has finished its retries."\n'
+        "        return True\n",
+        encoding="utf-8",
+    )
+    interview_dir = tmp_path / "app" / "interview"
+    interview_dir.mkdir(parents=True)
+    (interview_dir / "endpoints.py").write_text(
+        "def end_interview(session_id: str) -> None:\n"
+        '    "Close the session."\n',
+        encoding="utf-8",
+    )
+    api_dir = tmp_path / "app" / "api"
+    api_dir.mkdir(parents=True)
+    (api_dir / "finish.py").write_text(
+        "def mark_complete(project_id: str) -> None:\n"
+        '    "End the interview for good."\n',
+        encoding="utf-8",
+    )
+    (api_dir / "job_views.py").write_text(
+        "def is_done(job_id: str) -> bool:\n"
+        '    "Return whether the job has finished its retries."\n'
+        "    return True\n",
+        encoding="utf-8",
+    )
+    planted_definitions, planted_claimers = _gate_scan(tmp_path / "app")
+    assert planted_definitions == [], (
+        f"a planted tree must define no gate: {planted_definitions}"
+    )
+    assert planted_claimers == [
+        "api/finish.py:1: mark_complete",
+        "interview/endpoints.py:1: end_interview",
+    ], (
+        "the scan must claim the interview-context names and pass the"
+        f" job-context ones: {planted_claimers}"
+    )
 
 
 # The four tenant tables this order creates.
