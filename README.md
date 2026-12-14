@@ -54,9 +54,12 @@ Configuration is one `Settings` class with the `PORTAL_` prefix: unknown keys ar
 | `PORTAL_LLM_PROVIDER` | `anthropic` or `fake`. The default is `fake`, which the application refuses in production. |
 | `PORTAL_ANTHROPIC_API_KEY` | The model provider's key. The SDK's own `ANTHROPIC_API_KEY` is never read. |
 | `PORTAL_ANTHROPIC_BASE_URL` | A bare HTTPS origin, scheme and host only. The SDK reads its own `ANTHROPIC_BASE_URL` when none is passed, so the application always passes this one. |
-| `PORTAL_ANTHROPIC_MAX_RETRIES`, `PORTAL_ANTHROPIC_TIMEOUT_SECONDS` | The SDK client's retry budget and overall timeout. Defaults 2 and 120. |
+| `PORTAL_ANTHROPIC_MAX_RETRIES`, `PORTAL_ANTHROPIC_TIMEOUT_SECONDS` | The SDK client's retry budget (0-10) and overall timeout (up to 600 s), which owns every HTTP retry. Defaults 2 and 120. |
 | `PORTAL_DEBUG` | Debug mode, off by default. No code reads it yet; WO-27 makes a production boot refuse to start with it set. |
 | `PORTAL_RUN_LLM_SMOKE` | `1` opts the live smoke test in. It is skipped by default and never runs in CI. |
+| `PORTAL_LLM_MALFORMED_RETRY_LIMIT`, `PORTAL_LLM_MALFORMED_RETRY_BACKOFF_SECONDS` | The bounded retry for the one failure the SDK cannot retry — a malformed structured response, which arrives as HTTP 200: retried at most the limit times (0-5, default 1), waiting the back-off between attempts (0-30 s, default 0.5 s). |
+| `PORTAL_LLM_DEFAULT_MONTHLY_TOKEN_BUDGET`, `PORTAL_LLM_DEFAULT_MONTHLY_COST_BUDGET` | The monthly budgets that bound an organisation whose own budget columns are NULL (defaults 2,000,000 tokens and $25.00). The default is not frozen into the database: a new value applies to every such organisation as soon as the process has loaded it — no migration, no change to any row. An organisation with explicit budgets is bounded by them instead. |
+| `PORTAL_LLM_GATE_MAX_IN_FLIGHT`, `PORTAL_LLM_GATE_RESERVED_INTERACTIVE`, `PORTAL_LLM_GATE_WAIT_SECONDS` | The process-wide model-call gate: at most this many calls at once (1-64, default 4), this many seats reserved for the interactive purposes (default 1, below the cap), and this long a wait for a seat before the typed timeout (0-300 s, default 30). |
 
 The first organisation and its owner are created from a terminal, never over HTTP, because nothing exists yet that could authorise the call:
 

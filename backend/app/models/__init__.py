@@ -8,6 +8,7 @@ each.
 
 from __future__ import annotations
 
+from app.models.ai_calls import AICall
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
 from app.models.findings import Finding
 from app.models.invitations import Invitation
@@ -26,6 +27,7 @@ from app.models.tenants import (
 )
 
 __all__ = [
+    "AICall",
     "AuditEvent",
     "Base",
     "Client",

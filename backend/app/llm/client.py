@@ -114,7 +114,112 @@ class LLMMalformedOutputError(LLMError):
     Never partially applied, never silently repaired, and never carrying
     the malformed content: the message names the purpose and the parse
     failure's class, nothing else.
+
+    Attributes:
+        input_tokens: The tokens the failed attempt consumed, when the
+            response reported them — the spend was real even though the
+            output was not usable, and the ledger records it. A category,
+            never content.
+        output_tokens: The output tokens of the same failed attempt.
+        model: The model the response names — the response completed its
+            turn and only the content failed to parse, so the attempt's
+            facts ride the error to the ledger.
+        stop_reason: The response's stop reason (a completed one: the
+            turn ended and the text did not parse).
+        inference_geo: Where the response says inference ran.
     """
+
+    def __init__(self, message: str) -> None:
+        """Raise with no response facts; the client fills in what it has.
+
+        Args:
+            message: A static category, content-free.
+        """
+        super().__init__(message)
+        self.input_tokens: int = 0
+        self.output_tokens: int = 0
+        self.model: str | None = None
+        self.stop_reason: str | None = None
+        self.inference_geo: str | None = None
+
+
+class LLMRefusalError(LLMError):
+    """The model refused the request: ``stop_reason == "refusal"``.
+
+    A refusal arrives as HTTP 200 and is billed, but it is not an
+    answer: it is its own outcome, never retried and never carrying the
+    refusal's text or its explanation. The call helper raises it after
+    writing the ledger row, so the spent tokens stay accounted.
+    """
+
+
+class LLMTruncationError(LLMError):
+    """The response was cut off: ``stop_reason == "max_tokens"``.
+
+    A truncated structured output must never look like a successful
+    parse: whatever text arrived is incomplete by definition, so it is
+    discarded and this typed outcome is raised instead. Not retried at
+    the same budget — the pin's ``max_tokens`` is what it is, and a
+    retry would produce the same truncation.
+    """
+
+
+class LLMIncompleteTurnError(LLMError):
+    """The turn ended in a state that is neither a known outcome nor ok.
+
+    The reference's stop-reason set is open: ``pause_turn`` and values
+    added later are neither completed turns nor the known refusal and
+    truncation outcomes, and the client returns no content for any of
+    them. Booking such a response as a success would hand the caller a
+    result whose ``text`` and ``parsed`` are both ``None`` after the
+    call was paid for — so the door records the spend and raises this
+    typed error instead, and a structural guard raises it even for a
+    completed stop reason that somehow carried no content.
+    """
+
+
+class LLMBudgetExhaustedError(LLMError):
+    """The organisation's own monthly budget stopped the call.
+
+    Raised before any request is sent, so nothing is spent: the message
+    names which budget was reached — token or cost — and the
+    organisation id, never any prompt or response content. The month is
+    the calendar month in UTC; a new month starts the budget over.
+    """
+
+
+class LLMGateTimeoutError(LLMError):
+    """The concurrency gate could not offer a seat in time.
+
+    The process-wide gate caps calls in flight; a call that waits past
+    the configured wait budget fails with this typed error instead of
+    blocking the caller forever. Interactive purposes hold reserved
+    seats, so this is the batch path's outcome in practice.
+    """
+
+
+#: The stop reasons that completed the turn, so content may be read —
+#: the public mirror of the provider client's private set. Every other
+#: stop reason (a refusal, ``max_tokens``, ``pause_turn``, and anything
+#: the provider adds later) yields no content, and the call helper maps
+#: each to a typed non-ok outcome.
+COMPLETED_STOP_REASONS: frozenset[str] = frozenset(
+    {"end_turn", "stop_sequence"})
+
+
+def completed_stop_reason(stop_reason: str | None) -> bool:
+    """Return whether *stop_reason* completed the turn.
+
+    Args:
+        stop_reason: The response's stop reason.
+
+    Returns:
+        True only for the stop reasons whose content the caller may
+        read (``end_turn``, ``stop_sequence``); False for a refusal,
+        ``max_tokens``, ``pause_turn``, ``None`` and any value the
+        provider adds later.
+    """
+    return stop_reason in COMPLETED_STOP_REASONS
 
 
 @dataclass(frozen=True)

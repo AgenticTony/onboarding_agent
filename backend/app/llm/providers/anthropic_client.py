@@ -83,6 +83,7 @@ from app.llm.client import (
     LLMProviderError,
     LLMResult,
     LLMSpendLimitError,
+    completed_stop_reason,
 )
 from app.llm.purposes import Purpose, PurposePin, UnknownPurposeError, pin_for
 
@@ -90,12 +91,6 @@ if TYPE_CHECKING:
     from anthropic import Anthropic
 
 logger = logging.getLogger(__name__)
-
-#: The stop reasons that completed the turn, so content may be read.
-#: Every other stop reason (a refusal, ``max_tokens``, ``pause_turn``,
-#: …) returns no content: truncated or refused output must never look
-#: like a successful call to the caller.
-_COMPLETED_STOP_REASONS: frozenset[str] = frozenset({"end_turn", "stop_sequence"})
 
 
 def _coerce(purpose: Purpose | str) -> Purpose:
@@ -212,7 +207,7 @@ class AnthropicLLMClient:
         # the stop reason is read before any content: a refusal is a
         # refusal, and no other incomplete turn yields content
         stop_reason = response.stop_reason
-        if stop_reason not in _COMPLETED_STOP_REASONS:
+        if not completed_stop_reason(stop_reason):
             self._log_success(
                 purpose, response.model, stop_reason, latency_ms, tokens)
             return LLMResult(
@@ -239,8 +234,19 @@ class AnthropicLLMClient:
                 latency_ms=latency_ms,
                 inference_geo=usage.inference_geo,
             )
-        parsed = self._parse_structured(
-            purpose, pin, text, latency_ms=latency_ms)
+        # the facts of a malformed attempt ride the typed error so the
+        # ledger records the real spend: tokens, the model that
+        # answered, the completed stop reason and the geography
+        try:
+            parsed = self._parse_structured(
+                purpose, pin, text, latency_ms=latency_ms)
+        except LLMMalformedOutputError as malformed:
+            malformed.input_tokens = usage.input_tokens
+            malformed.output_tokens = usage.output_tokens
+            malformed.model = response.model
+            malformed.stop_reason = stop_reason
+            malformed.inference_geo = usage.inference_geo
+            raise
         self._log_success(
             purpose, response.model, stop_reason, latency_ms, tokens)
         return LLMResult(

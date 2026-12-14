@@ -30,6 +30,19 @@ non-negative and positive), and ``PORTAL_RUN_LLM_SMOKE`` (the opt-in
 live smoke test flag, a setting because the boot guard refuses unknown
 ``PORTAL_*`` variables).
 
+The settings WO-12 Slice S2 adds: ``PORTAL_LLM_MALFORMED_RETRY_LIMIT``
+and ``PORTAL_LLM_MALFORMED_RETRY_BACKOFF_SECONDS`` (the bounded retry
+budget for the one failure the SDK cannot retry — a malformed
+structured response, which arrives as HTTP 200),
+``PORTAL_LLM_DEFAULT_MONTHLY_TOKEN_BUDGET`` and
+``PORTAL_LLM_DEFAULT_MONTHLY_COST_BUDGET`` (what an organisation
+without an explicit budget is bounded by; never "unlimited"), and
+``PORTAL_LLM_GATE_MAX_IN_FLIGHT``,
+``PORTAL_LLM_GATE_RESERVED_INTERACTIVE`` and
+``PORTAL_LLM_GATE_WAIT_SECONDS`` (the process-wide concurrency gate,
+with seats reserved for the interactive purposes and a typed timeout
+instead of an endless wait).
+
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
 The database URL is required there since WO-04 S2 shipped the session
@@ -43,12 +56,14 @@ decoding an unverified token.
 
 from __future__ import annotations
 
+import decimal
 import difflib
 import os
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import ClassVar, Literal
 
+import pydantic
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -58,6 +73,17 @@ ENV_PREFIX = "PORTAL_"
 #: call, so a proxy is a deliberate ``PORTAL_ANTHROPIC_BASE_URL`` and
 #: never an accident of the SDK's environment.
 ANTHROPIC_BASE_URL_DEFAULT = "https://api.anthropic.com"
+
+#: The default monthly token budget for an organisation with no budget
+#: of its own (WO-12 AC-5): the organisation's column is NULL, so the
+#: call helper reads this setting per call. "No budget configured"
+#: never means "unlimited".
+DEFAULT_LLM_MONTHLY_TOKEN_BUDGET = 2_000_000
+
+#: The default monthly cost budget, as an exact decimal string: the
+#: ``Settings`` field parses it into a Decimal, never a float, because
+#: it is compared against exact decimal ledger sums.
+DEFAULT_LLM_MONTHLY_COST_BUDGET = "25.00"
 
 
 class SettingsError(RuntimeError):
@@ -130,13 +156,18 @@ class Settings(BaseSettings):
     # SDK owns all retrying — twice by default, honouring retry-after —
     # and this application adds no second loop around it; the numbers
     # are settings so the owner can tune them without a code change.
-    # Constrained: a non-positive timeout or a negative retry budget is
-    # a mistake that must stop settings load, not every call at first
-    # use. The timeout (default 120 s; the SDK's own default is ten
-    # minutes, far too long for an interview turn) keeps the SDK's 5 s
-    # connect timeout and caps the whole exchange.
-    anthropic_max_retries: int = Field(default=2, ge=0)
-    anthropic_timeout_seconds: float = Field(default=120.0, gt=0)
+    # Constrained at both ends: a non-positive timeout or a negative
+    # retry budget is a mistake that must stop settings load, not every
+    # call at first use; and no upper end may run away — at most 10
+    # retries, because the SDK's documented default is 2 and ten
+    # attempts on top of the provider's own retry-after behaviour is
+    # already pathological; at most 600 s of timeout, because the SDK's
+    # own default of ten minutes is the ceiling this setting exists to
+    # lower, and a longer one would pin a worker past every other
+    # timeout in the stack. The timeout (default 120 s) keeps the SDK's
+    # 5 s connect timeout and caps the whole exchange.
+    anthropic_max_retries: int = Field(default=2, ge=0, le=10)
+    anthropic_timeout_seconds: float = Field(default=120.0, gt=0, le=600.0)
     # The opt-in live smoke test flag (WO-12 AC-6): PORTAL_RUN_LLM_SMOKE
     # is a real setting precisely because it carries the PORTAL_ prefix
     # — the boot environment guard refuses any PORTAL_* variable that
@@ -162,11 +193,83 @@ class Settings(BaseSettings):
     # 6). The default can never produce a row the route itself would
     # refuse.
     invitation_default_expiry_days: int = Field(default=14, ge=1, le=90)
+
+    # The malformed-output retry budget (WO-12 AC-3): the one failure
+    # the SDK cannot retry — a structured response that arrives as HTTP
+    # 200 and does not parse — is retried at most this many times, with
+    # back-off, before the typed error is raised. HTTP-level retries
+    # stay the SDK's alone (anthropic_max_retries above): two loops
+    # would multiply the attempts. Constrained at both ends: a negative
+    # budget is a mistake that must stop settings load, and at most 5
+    # retries, because each retry is a full paid request and a
+    # persistent malformation does not deserve more than six attempts.
+    llm_malformed_retry_limit: int = Field(default=1, ge=0, le=5)
+    # At most 30 s of back-off per retry: a longer pause holds an
+    # interview turn open far past any client's patience, and the SDK's
+    # own back-off ceiling is 8 s.
+    llm_malformed_retry_backoff_seconds: float = Field(default=0.5, ge=0, le=30.0)
+
+    # The spend guards (WO-12 AC-5). The two organisation columns are
+    # nullable: NULL means the organisation has no budget of its own
+    # and these settings bound it. The default is not frozen into the
+    # database: a new value applies to every NULL-budget organisation
+    # as soon as the process has loaded it — no migration, no change to
+    # any row (settings are cached per process, so loading one means a
+    # restart or a redeploy). Never "unlimited". The cost budget is a
+    # decimal parsed from its string form, never a float, because it is
+    # compared against exact decimal ledger sums. Constrained to
+    # positive values: a zero or negative default budget would stop
+    # every such organisation's calls and is a configuration mistake.
+    llm_default_monthly_token_budget: int = Field(
+        default=DEFAULT_LLM_MONTHLY_TOKEN_BUDGET, ge=1)
+    llm_default_monthly_cost_budget: decimal.Decimal = Field(
+        default=decimal.Decimal(DEFAULT_LLM_MONTHLY_COST_BUDGET), gt=0)
+
+    # The process-wide concurrency gate (WO-12 AC-5): at most this many
+    # model calls run at once, with this many seats reserved for the
+    # interactive purposes (interview_reply, followup_generation) — a
+    # client waiting on a reply must not queue behind a wall of batch
+    # work. A call that cannot take a seat within the wait budget fails
+    # with a typed error instead of blocking forever. Reserved must be
+    # below the cap: reserving every seat would starve batch work
+    # forever, which the validator below refuses at settings load. The
+    # cap is at most 64, because one process hosting more concurrent
+    # model calls than that has left tuning and entered a
+    # misconfiguration; the wait budget is at most 300 s, because five
+    # minutes of queueing already outlasts every request timeout in
+    # the stack.
+    llm_gate_max_in_flight: int = Field(default=4, ge=1, le=64)
+    llm_gate_reserved_interactive: int = Field(default=1, ge=0)
+    llm_gate_wait_seconds: float = Field(default=30.0, ge=0, le=300.0)
+
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.
     REQUIRED_IN_PRODUCTION: ClassVar[frozenset[str]] = frozenset(
         {"database_url"}
     )
+
+    @pydantic.model_validator(mode="after")
+    def _reserved_seats_leave_batch_capacity(self) -> Settings:
+        """Refuse a gate that reserves every seat.
+
+        Returns:
+            The settings, once the reservation leaves at least one seat
+            for batch work.
+
+        Raises:
+            ValidationError: When the reserved seats reach the cap: every
+                seat reserved for interactive purposes means a batch
+                call can never run, which is a configuration mistake
+                that must stop settings load, not a deadlock at first
+                batch call.
+        """
+        if self.llm_gate_reserved_interactive >= self.llm_gate_max_in_flight:
+            raise ValueError(
+                "PORTAL_LLM_GATE_RESERVED_INTERACTIVE must be below"
+                " PORTAL_LLM_GATE_MAX_IN_FLIGHT: reserving every seat"
+                " would starve every batch call"
+            )
+        return self
 
     @classmethod
     def setting_names(cls) -> frozenset[str]:
