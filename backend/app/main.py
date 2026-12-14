@@ -45,6 +45,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import health
 from app.api.v1 import admin_clients as v1_admin_clients
+from app.api.v1 import admin_invitations as v1_admin_invitations
 from app.api.v1 import admin_projects as v1_admin_projects
 from app.api.v1 import auth as v1_auth
 from app.api.v1 import projects as v1_projects
@@ -374,6 +375,7 @@ def create_app() -> FastAPI:
     application.include_router(v1_projects.router)
     application.include_router(v1_admin_clients.router)
     application.include_router(v1_admin_projects.router)
+    application.include_router(v1_admin_invitations.router)
     return application
 
 

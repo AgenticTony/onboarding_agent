@@ -144,6 +144,24 @@ class Settings(BaseSettings):
     # one. It gates the one test allowed to make a real provider call;
     # it is never set in CI.
     run_llm_smoke: bool = False
+    # The public base of invitation URLs (WO-06 S2). The application
+    # does not know its own public address, so the one place that
+    # builds an invitation link reads it from here — never a
+    # NEXT_PUBLIC_ variable, which would bake a frontend build's
+    # guess into the link; the base is server-side configuration. Not
+    # in REQUIRED_IN_PRODUCTION for the same CI reason as the Supabase
+    # settings above: the creation route fails closed, answering 503
+    # and writing nothing, when the value is unset or blank at first
+    # use.
+    invitation_url_base: str | None = None
+    # The default expiry, in days, of an invitation whose creation
+    # body omits one (WO-06 S2): fourteen by default, and always
+    # inside the 1-90 window the body validator enforces — a value of
+    # zero would hand back a link that is born expired and can never
+    # be reissued, so the minimum is one day (round-1 review finding
+    # 6). The default can never produce a row the route itself would
+    # refuse.
+    invitation_default_expiry_days: int = Field(default=14, ge=1, le=90)
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.
     REQUIRED_IN_PRODUCTION: ClassVar[frozenset[str]] = frozenset(

@@ -1,11 +1,11 @@
-"""Contract tests for WO-06 Slice S1: bootstrap, admin API, status machine.
+"""Contract tests for WO-06: bootstrap, admin API, status machine, invitations.
 
-``test_ac_1`` … ``test_ac_3`` mirror the acceptance criteria of
-``BUILD-ORDER.md`` §WO-06 (Slice S1) one for one, at the exact node ids
-the contract names. The application imports sit inside the test
-functions on purpose: each criterion names its own missing thing, and
-the red run must show each test failing for its own reason, not the
-suite dying at collection.
+``test_ac_1`` … ``test_ac_6`` mirror the acceptance criteria of
+``BUILD-ORDER.md`` §WO-06 one for one, at the exact node ids the
+contract names (Slices S1 and S2). The application imports sit inside
+the test functions on purpose: each criterion names its own missing
+thing, and the red run must show each test failing for its own reason,
+not the suite dying at collection.
 
 What each criterion proves here:
 
@@ -30,6 +30,26 @@ What each criterion proves here:
   model's own ``CHECK`` values, and through ``PATCH`` a legal edge
   writes one event while an illegal edge answers 409 having written
   nothing at all — not the status, not ``updated_at``, not an event.
+* AC-4 — the invitation creation returns the URL exactly once, the
+  token is 32 random bytes whose SHA-256 alone is stored, and the raw
+  token (and every encoding of it) appears nowhere else: not in any
+  column of any table, not in a log line, not in an audit row, and not
+  in any later response. The expiry is 1-90 days, the email is a real
+  shape under the column's cap, and every malformed body is one 422.
+* AC-5 — one pending invitation per project-and-email pair, enforced
+  by a partial unique index and kept tidy by the route revoking the
+  pair's earlier pending rows; revocation is idempotent and writes its
+  audit event once; the list never carries token material; an archived
+  project answers 409 having written nothing; and the project's status
+  moves only as the closed table allows — ``draft`` becomes ``invited``
+  on the first invitation (owner-confirmed 2026-12-14), every other
+  state keeps its status and still gets its invitation.
+* AC-6 — Postgres only: a project member's own request session reads
+  zero rows from ``invitations``, ``org_members`` and ``audit_events``
+  even with a direct unscoped query — for their own project and the
+  invitation that let them in included — while an organisation member
+  reads and writes their own organisation's invitations and sees none
+  of another's, and another organisation's member gets zero rows.
 
 The Postgres leg additionally proves, inside ``test_ac_2``, what SQLite
 cannot (invariant 9): the unscoped list shows one organisation's rows
@@ -281,6 +301,23 @@ def _seed_world() -> _World:
     return world
 
 
+def _invitation_model() -> type | None:
+    """Return the invitation model, or ``None`` while slice S2 is red.
+
+    The world's purge and project cleanup must know the invitations
+    table once it exists; before the implementation lands the model
+    does not, and slice S1's worlds hold no invitations to delete.
+    Every S2 criterion imports the model — or the routes, or the
+    policies — directly, so a model that disappears again turns those
+    tests red whatever this helper returns.
+    """
+    try:
+        from app.models import Invitation
+    except ImportError:
+        return None
+    return Invitation
+
+
 def _purge_world(world: _World) -> None:
     """Delete everything the world seeded, and prove nothing remains."""
     from sqlalchemy import delete
@@ -295,9 +332,14 @@ def _purge_world(world: _World) -> None:
         ProjectMember,
     )
 
+    invitation = _invitation_model()
     with database.SessionLocal() as session:
         session.execute(delete(AuditEvent).where(
             AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
+        if invitation is not None:
+            session.execute(delete(invitation).where(
+                invitation.organisation_id.in_(
+                    (world.org_a, world.org_b))))
         session.execute(delete(ProjectMember).where(
             ProjectMember.organisation_id.in_((world.org_a, world.org_b))))
         session.execute(delete(Project).where(
@@ -309,8 +351,13 @@ def _purge_world(world: _World) -> None:
         session.execute(delete(Organisation).where(
             Organisation.id.in_((world.org_a, world.org_b))))
         session.commit()
-        for model in (Organisation, OrgMember, Client, Project,
-                      ProjectMember, AuditEvent):
+        models: tuple[Any, ...] = (
+            Organisation, OrgMember, Client, Project, ProjectMember,
+            AuditEvent)
+        if invitation is not None:
+            models = (Organisation, OrgMember, Client, Project,
+                      ProjectMember, invitation, AuditEvent)
+        for model in models:
             remaining = session.execute(
                 select(func.count()).select_from(model)
             ).scalar_one()
@@ -1507,6 +1554,7 @@ def _project_in_status(
     from app.models import AuditEvent
     from app.models import Project as ProjectRow
 
+    invitation = _invitation_model()
     project_id = uuid.uuid4()
     with database.SessionLocal() as session:
         session.add(ProjectRow(
@@ -1518,8 +1566,1328 @@ def _project_in_status(
         yield project_id
     finally:
         with database.SessionLocal() as session:
+            # every event that references the project — by its project
+            # column (invitation events name the invitation as their
+            # object) or by its object id alone
+            session.execute(delete(AuditEvent).where(
+                AuditEvent.project_id == project_id))
             session.execute(delete(AuditEvent).where(
                 AuditEvent.object_id == str(project_id)))
+            # invitations reference the project through the composite
+            # same-organisation key, so they go first
+            if invitation is not None:
+                session.execute(delete(invitation).where(
+                    invitation.project_id == project_id))
             session.execute(delete(ProjectRow).where(
                 ProjectRow.id == project_id))
             session.commit()
+
+
+# --------------------------------------------------------------------------
+# Slice S2 — invitations (AC-4, AC-5, AC-6)
+# --------------------------------------------------------------------------
+
+#: The invitation URL base the route tests pin, and the path the URL
+#: carries after it. The base is a setting because the application does
+#: not know its own public address; the tests point it here and take
+#: the token from what follows the path.
+_INVITATION_BASE = "https://portal.example.com"
+_INVITATION_PATH = "/invite/"
+
+#: The URL-safe encoding of 32 random bytes: 43 characters, no padding,
+#: from the URL-safe alphabet (Python ``secrets`` documentation,
+#: "Generating tokens").
+_TOKEN_LENGTH = 43
+_TOKEN_ALPHABET = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+#: The email the world's invitations name: a real shape (the validator
+#: refuses the reserved domains, and no network call is ever made).
+_INVITEE_EMAIL = "first.client@example.com"
+
+
+@contextmanager
+def _invitation_settings(base: str | None) -> Iterator[None]:
+    """Pin the invitation settings, then restore the environment.
+
+    The URL base runs at *base* (or without a value) and the default
+    expiry at fourteen days, whatever the process environment carried
+    in — the settings are read through the cached ``Settings``, so the
+    cache is dropped after the variables are written and again after
+    they are removed: pydantic-settings merges the process environment
+    into unset fields, so a rebuild that runs before a variable is gone
+    would keep it.
+
+    Args:
+        base: The URL base to run with, or ``None`` to run without one.
+    """
+    import os
+
+    from app.core.config import get_settings
+
+    saved_base = os.environ.get("PORTAL_INVITATION_URL_BASE")
+    saved_days = os.environ.get("PORTAL_INVITATION_DEFAULT_EXPIRY_DAYS")
+    try:
+        if base is None:
+            os.environ.pop("PORTAL_INVITATION_URL_BASE", None)
+        else:
+            os.environ["PORTAL_INVITATION_URL_BASE"] = base
+        os.environ["PORTAL_INVITATION_DEFAULT_EXPIRY_DAYS"] = "14"
+        get_settings.cache_clear()
+        yield
+    finally:
+        for name, saved in (
+            ("PORTAL_INVITATION_URL_BASE", saved_base),
+            ("PORTAL_INVITATION_DEFAULT_EXPIRY_DAYS", saved_days),
+        ):
+            if saved is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = saved
+        get_settings.cache_clear()
+
+
+def _token_from_url(url: str) -> str:
+    """Return the token one invitation URL carries.
+
+    Args:
+        url: The creation response's ``invitation_url``.
+
+    Returns:
+        The URL-safe token after the configured path.
+
+    Raises:
+        AssertionError: When the URL is not the base plus the path plus
+            a well-formed 32-byte token. The message never carries the
+            token or the URL: a failing assert's message is printed,
+            and the token appears in the one response alone.
+    """
+    prefix = _INVITATION_BASE + _INVITATION_PATH
+    assert url.startswith(prefix), (
+        "the invitation URL does not carry the configured base and"
+        " path")
+    token = url[len(prefix):]
+    assert len(token) == _TOKEN_LENGTH, (
+        f"the token is {len(token)} characters, not the"
+        f" {_TOKEN_LENGTH} that encode 32 random bytes"
+    )
+    assert set(token) <= _TOKEN_ALPHABET, (
+        "the token carries a character outside the URL-safe alphabet")
+    return token
+
+
+def _token_material(token: str) -> frozenset[str]:
+    """Return every encoding of the raw token that must appear nowhere.
+
+    The URL-safe string is the form the response carries; the raw
+    bytes, their standard base64 and their hexadecimal form are the
+    other ways the same secret could leak into a column, a log line or
+    an audit row. The stored SHA-256 hexdigest is not among them: it is
+    the one derived form the design stores on purpose.
+
+    Args:
+        token: The URL-safe token from the creation response.
+
+    Returns:
+        The forbidden strings.
+    """
+    import base64
+
+    raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+    return frozenset({
+        token,
+        base64.b64encode(raw).decode("ascii"),
+        raw.hex(),
+        str(raw),
+    })
+
+
+def _pending_invitations_count(
+    project_id: uuid.UUID, email: str,
+) -> int:
+    """Count one pair's pending invitations through the service path.
+
+    The pair is keyed on the case-folded address — one mailbox is one
+    pair, whatever case it was typed in.
+
+    Args:
+        project_id: The project of the pair.
+        email: The email of the pair, in any case.
+
+    Returns:
+        How many of the pair's invitations are neither accepted nor
+        revoked — at most one, by the partial unique index.
+    """
+    from app.core import database
+    from app.models import Invitation
+
+    with database.SessionLocal() as session:
+        return session.execute(
+            select(func.count()).select_from(Invitation).where(
+                Invitation.project_id == project_id,
+                Invitation.email_key == email.casefold(),
+                Invitation.accepted_at.is_(None),
+                Invitation.revoked_at.is_(None),
+            )
+        ).scalar_one()
+
+
+def _invitation_rows(organisation_id: uuid.UUID) -> list[Any]:
+    """Return one organisation's invitation rows, through the service path.
+
+    Args:
+        organisation_id: The organisation whose invitations are read.
+
+    Returns:
+        Every invitation row the organisation holds.
+    """
+    from app.core import database
+    from app.models import Invitation
+
+    with database.SessionLocal() as session:
+        return list(session.scalars(
+            select(Invitation).where(
+                Invitation.organisation_id == organisation_id)
+        ).all())
+
+
+def _invitation_rows_count(organisation_id: uuid.UUID) -> int:
+    """Count one organisation's invitations, through the service path.
+
+    Args:
+        organisation_id: The organisation whose invitations are counted.
+
+    Returns:
+        How many invitation rows the organisation holds.
+    """
+    from app.core import database
+    from app.models import Invitation
+
+    with database.SessionLocal() as session:
+        return session.execute(
+            select(func.count()).select_from(Invitation).where(
+                Invitation.organisation_id == organisation_id)
+        ).scalar_one()
+
+
+def test_ac_4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    log_capture: object,
+) -> None:
+    """AC-4: one URL once, one hash stored, the token nowhere else.
+
+    The creation answers 201 with the invitation URL in the body — no
+    ``Location`` header, because proxies log headers — and the URL is
+    the only place the token ever appears. The stored digest is the
+    real SHA-256 of the token the URL carries, so a later order can
+    find the invitation by hashing what the client presents. The raw
+    token and every encoding of it appear in no column of any table,
+    no log line and no audit row; the audit details carry the role and
+    the expiry and neither the email nor any token material. The list
+    carries no token material either. Bodies are strict and closed:
+    a malformed or reserved-domain email, an email over the column's
+    cap or whose case-folded pair key would be, a role (the body may
+    not choose one), an expiry outside 1 to 90 days, a wrongly typed
+    expiry and an unknown field are each one 422. Without the URL
+    base setting the creation fails closed having written nothing, and
+    a project-only principal never reaches an id.
+    """
+    from app.api.v1 import admin_invitations  # noqa: F401  # red-first: this order's own routes
+    from app.core import database
+    from app.models import Base, Invitation
+    from app.models import Project as ProjectRow
+
+    client = _client()
+    with _database_world(tmp_path) as world:
+        tokens = {
+            user: _mint(user)
+            for user in (world.analyst_a, world.viewer_a,
+                         world.client_user_a1, world.owner_a)
+        }
+        with _invitation_settings(_INVITATION_BASE):
+            application_client = _client()
+
+            # ------------------------------------------- the creation
+            log_capture.lines.clear()
+            response = application_client.post(
+                f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                headers=_auth(tokens[world.analyst_a]),
+                json={"email": _INVITEE_EMAIL})
+            assert response.status_code == 201, response.text
+            created = response.json()
+            assert sorted(created) == [
+                "accepted_at", "created_at", "email", "expires_at",
+                "id", "invitation_url", "project_id", "revoked_at",
+                "role"], created
+            assert created["accepted_at"] is None
+            assert created["revoked_at"] is None
+            assert created["email"] == _INVITEE_EMAIL
+            assert created["role"] == "client"
+            assert created["project_id"] == str(world.project_a1)
+            assert "location" not in {
+                key.lower() for key in response.headers}, (
+                "the URL rides in the body: a Location header is logged"
+                " by proxies"
+            )
+            token = _token_from_url(created["invitation_url"])
+
+            # -------------------- the stored digest is the real sha-256
+            import hashlib
+
+            with database.SessionLocal() as session:
+                row = session.get(Invitation, uuid.UUID(created["id"]))
+                assert row is not None
+                assert row.token_hash == hashlib.sha256(
+                    token.encode("ascii")).hexdigest(), (
+                    "the stored digest is not the SHA-256 of the token"
+                    " the URL carries")
+                assert row.accepted_at is None
+                assert row.revoked_at is None
+                assert row.role == "client"
+                assert row.email == _INVITEE_EMAIL
+
+            # ------------------- the token appears nowhere else at all
+            material = _token_material(token)
+            with database.SessionLocal() as session:
+                for table in Base.metadata.sorted_tables:
+                    for column in table.columns:
+                        for (value,) in session.execute(select(column)):
+                            rendered = "" if value is None else str(value)
+                            for needle in material:
+                                assert needle not in rendered, (
+                                    f"token material reached"
+                                    f" {table.name}.{column.name}")
+            for line in log_capture.lines:
+                for needle in material:
+                    assert needle not in line, (
+                        "token material reached a log line")
+            events = _audit_rows(
+                organisation_id=world.org_a,
+                action="invitation.created")
+            assert len(events) == 1
+            assert events[0].object_type == "invitation"
+            assert events[0].object_id == created["id"]
+            assert events[0].project_id == world.project_a1
+            assert events[0].actor_user_id == world.analyst_a
+            details = str(events[0].details)
+            assert _INVITEE_EMAIL not in details, (
+                "the invitee's email reached the audit trail")
+            for needle in material:
+                assert needle not in details, (
+                    "token material reached the audit trail")
+
+            # ------------------- the expiry: default, override, bounds
+            import datetime
+
+            created_at = datetime.datetime.fromisoformat(
+                created["created_at"])
+            expires_at = datetime.datetime.fromisoformat(
+                created["expires_at"])
+            default_days = (expires_at - created_at).total_seconds() / 86_400
+            assert 13.99 <= default_days <= 14.01, default_days
+            response = application_client.post(
+                f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                headers=_auth(tokens[world.analyst_a]),
+                json={"email": "second.client@example.com",
+                      "expiry_in_days": 7})
+            assert response.status_code == 201, response.text
+            week = response.json()
+            week_days = (
+                datetime.datetime.fromisoformat(week["expires_at"])
+                - datetime.datetime.fromisoformat(week["created_at"])
+            ).total_seconds() / 86_400
+            assert 6.99 <= week_days <= 7.01, week_days
+            for boundary in (1, 90):
+                response = application_client.post(
+                    f"/api/v1/admin/projects/{world.project_a1}"
+                    "/invitations",
+                    headers=_auth(tokens[world.analyst_a]),
+                    json={"email": f"bound{boundary}@example.com",
+                          "expiry_in_days": boundary})
+                assert response.status_code == 201, response.text
+
+            # --------------------------- the list carries no token ever
+            response = application_client.get(
+                f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                headers=_auth(tokens[world.viewer_a]))
+            assert response.status_code == 200, response.text
+            listed = response.json()
+            assert len(listed) == 4, listed
+            for row in listed:
+                assert sorted(row) == [
+                    "accepted_at", "created_at", "email", "expires_at",
+                    "id", "project_id", "revoked_at", "role"], row
+            body = response.text
+            for needle in material | {
+                row.token_hash for row in _invitation_rows(world.org_a)
+            }:
+                assert needle not in body, (
+                    "token material or the stored hash reached the list")
+
+            # -------------------------------------------- the gates
+            for method, path, kwargs in (
+                ("post",
+                 f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                 {"json": {"email": "nope@example.com"}}),
+                ("get",
+                 f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                 {}),
+            ):
+                response = getattr(client, method)(
+                    path, headers=_auth(tokens[world.client_user_a1]),
+                    **kwargs)
+                _assert_error_shape(response, status=403, code="forbidden")
+            foreign_first = client.post(
+                f"/api/v1/admin/projects/{world.project_b1}/invitations",
+                headers=_auth(tokens[world.analyst_a]),
+                json={"email": "cross@example.com"})
+            _assert_error_shape(
+                foreign_first, status=404, code="not_found")
+            foreign_second = client.post(
+                f"/api/v1/admin/projects/{uuid.uuid4()}/invitations",
+                headers=_auth(tokens[world.analyst_a]),
+                json={"email": "cross@example.com"})
+            _assert_error_shape(
+                foreign_second, status=404, code="not_found")
+            assert (foreign_first.json()["error"]
+                    == foreign_second.json()["error"]), (
+                "a foreign and a missing project id must answer alike")
+
+            # a viewer may read but not invite
+            response = client.post(
+                f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                headers=_auth(tokens[world.viewer_a]),
+                json={"email": "viewer@example.com"})
+            _assert_error_shape(response, status=403, code="forbidden")
+
+            # ------------------------------------------- validation
+            validation_cases = [
+                {"email": "not-an-email"},
+                {"email": "reserved@example.test"},
+                {"email": "reserved@example.invalid"},
+                {"email": "a" * 250 + "@example.com"},
+                {"email": 123},
+                {"email": "typed@example.com", "role": "viewer"},
+                {"email": "long@example.com", "expiry_in_days": 91},
+                {"email": "short@example.com", "expiry_in_days": -1},
+                {"email": "zero@example.com", "expiry_in_days": 0},
+                {"email": "str@example.com", "expiry_in_days": "7"},
+                {"email": "extra@example.com", "surprise": 1},
+                {},
+            ]
+            for body_case in validation_cases:
+                response = client.post(
+                    f"/api/v1/admin/projects/{world.project_a1}"
+                    "/invitations",
+                    headers=_auth(tokens[world.analyst_a]),
+                    json=body_case)
+                _assert_error_shape(
+                    response, status=422, code="validation_error")
+            with database.SessionLocal() as session:
+                assert session.execute(
+                    select(func.count()).select_from(Invitation).where(
+                        Invitation.project_id == world.project_a1)
+                ).scalar_one() == 4, "a refused body created a row"
+
+            # a fold-expanding address: 130 characters raw, 378 once
+            # case-folded — over the pair-key column. The refusal is a
+            # 422 before any write, and neither the address nor an
+            # unhandled exception reaches a log line (invariant 8: the
+            # repository is public, and a parameters dump would carry
+            # row values).
+            fold_address = "ΐ" * 124 + "@e.com"
+            assert len(fold_address) <= 255 and len(
+                fold_address.casefold()) > 255
+            log_capture.lines.clear()
+            response = client.post(
+                f"/api/v1/admin/projects/{world.project_a1}/invitations",
+                headers=_auth(tokens[world.analyst_a]),
+                json={"email": fold_address})
+            _assert_error_shape(
+                response, status=422, code="validation_error")
+            assert not any(
+                "unhandled exception" in line
+                for line in log_capture.lines), (
+                "a refused address reached the unhandled-exception"
+                " handler")
+            assert not any(
+                fold_address in line for line in log_capture.lines), (
+                "the refused address reached a log line")
+
+            # --------------------------- no URL base: fail closed, 503
+            with _invitation_settings(None):
+                bare_client = _client()
+                rows_before = _invitation_rows_count(world.org_a)
+                events_before = len(_audit_rows(
+                    organisation_id=world.org_a))
+                response = bare_client.post(
+                    f"/api/v1/admin/projects/{world.project_a1}"
+                    "/invitations",
+                    headers=_auth(tokens[world.analyst_a]),
+                    json={"email": "nowhere@example.com"})
+                _assert_error_shape(
+                    response, status=503, code="service_unavailable")
+                assert _invitation_rows_count(
+                    world.org_a) == rows_before, (
+                    "an invitation was written without a URL base")
+                assert len(_audit_rows(
+                    organisation_id=world.org_a)) == events_before
+
+        # the draft project moved: proven in test_ac_5; here the row
+        # must simply exist and be reachable
+        with database.SessionLocal() as session:
+            project = session.get(ProjectRow, world.project_a1)
+            assert project is not None
+            assert project.status == "invited", project.status
+
+
+def test_ac_4_router_registration() -> None:
+    """AC-4's reachability floor: every router module is registered.
+
+    An unregistered router is a route that silently does not exist —
+    the file, the tests and the OpenAPI would all agree with each other
+    and none of it would be served. This reads ``main.py``'s source:
+    every module under ``backend/app/api/v1`` that assigns a ``router``
+    must be imported there and passed to ``include_router`` inside
+    ``create_app``, the one composition point.
+    """
+    from app.api.v1 import admin_invitations  # red-first: this order's own routes
+
+    del admin_invitations
+    import ast
+
+    v1_dir = BACKEND / "app" / "api" / "v1"
+    main_tree = ast.parse(
+        (BACKEND / "app" / "main.py").read_text(encoding="utf-8"))
+
+    # every module under api/v1 that declares a router
+    router_modules: set[str] = set()
+    for path in sorted(v1_dir.glob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if (isinstance(node, ast.Assign)
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == "router"):
+                router_modules.add(path.stem)
+    assert router_modules, "no router modules found under api/v1"
+    assert "admin_invitations" in router_modules, (
+        "the invitation route module declares no router")
+
+    # what create_app binds and registers
+    bound: dict[str, str] = {}
+    for node in ast.walk(main_tree):
+        if (isinstance(node, ast.ImportFrom)
+                and node.module == "app.api.v1"):
+            for alias in node.names:
+                bound[alias.asname or alias.name] = alias.name
+    registered: set[str] = set()
+    for node in ast.walk(main_tree):
+        if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "include_router"
+                and node.args
+                and isinstance(node.args[0], ast.Attribute)
+                and node.args[0].attr == "router"
+                and isinstance(node.args[0].value, ast.Name)):
+            source_module = bound.get(node.args[0].value.id)
+            if source_module is not None:
+                registered.add(source_module)
+    missing = router_modules - registered
+    assert not missing, (
+        f"router modules never registered in create_app: {sorted(missing)}"
+        " — their routes do not exist")
+
+
+def test_ac_5(tmp_path: Path) -> None:
+    """AC-5: one pending pair, idempotent revocation, the status rule.
+
+    Creating an invitation for a project and email pair revokes the
+    pair's earlier pending invitations — exactly one stays pending and
+    each creation returns a different token. Revocation sets
+    ``revoked_at``, answers 200 a second time changing nothing, and a
+    foreign or cross-project invitation id is one 404 that leaves the
+    other side untouched. The list never carries token material. An
+    archived project answers 409 having written nothing at all. And
+    the project's status: a ``draft`` project moves to ``invited``
+    through the closed table with exactly one audit event for the move;
+    a project in any other state keeps its status and still gets its
+    invitation (owner-confirmed rule, recorded as the deviation from
+    the order's wording that the route's docstring documents).
+    """
+    from app.models import Invitation  # red-first: this order's own table
+    from app.projects.statuses import transition_allowed  # noqa: F401  # red-first
+
+    client = _client()
+    with _database_world(tmp_path) as world:
+        analyst = _mint(world.analyst_a)
+        owner_b = _mint(world.owner_b)
+        with _invitation_settings(_INVITATION_BASE):
+
+            # ------------------------- the pair: one pending, revoked prior
+            with _project_in_status(world) as project_id:
+                first = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": _INVITEE_EMAIL}).json()
+                second = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": _INVITEE_EMAIL}).json()
+                assert _pending_invitations_count(
+                    project_id, _INVITEE_EMAIL) == 1, (
+                    "two pending invitations exist for one pair")
+                from app.core import database
+
+                with database.SessionLocal() as session:
+                    earlier = session.get(
+                        Invitation, uuid.UUID(first["id"]))
+                    assert earlier is not None
+                    assert earlier.revoked_at is not None, (
+                        "the pair's earlier invitation was not revoked")
+                    later = session.get(
+                        Invitation, uuid.UUID(second["id"]))
+                    assert later is not None
+                    assert later.revoked_at is None
+                assert (first["invitation_url"]
+                        != second["invitation_url"]), (
+                    "two creations returned the same token")
+
+                # draft moved to invited, once, with one event — in the
+                # PATCH route's own details shape, fields included
+                from app.models import Project as ProjectRow
+
+                with database.SessionLocal() as session:
+                    project = session.get(ProjectRow, project_id)
+                    assert project is not None
+                    assert project.status == "invited", project.status
+                moves = [row for row in _audit_rows(
+                    object_id=str(project_id),
+                    action="project.updated")
+                    if "status_to" in row.details]
+                assert len(moves) == 1, moves
+                assert moves[0].details["status_from"] == "draft"
+                assert moves[0].details["status_to"] == "invited"
+                assert moves[0].details.get("fields") == "status", (
+                    "the move event's details disagree with the PATCH"
+                    f" route's shape: {moves[0].details}")
+                assert len(_audit_rows(
+                    project_id=project_id,
+                    action="invitation.created")) == 2
+
+                # the superseded row carries its own event, naming who
+                # revoked it and when and why — the audit trail answers
+                # for the earlier row, not just the new one
+                superseded_events = _audit_rows(
+                    object_id=first["id"], action="invitation.revoked")
+                assert len(superseded_events) == 1, (
+                    "the superseded invitation has no event of its own")
+                assert superseded_events[0].actor_user_id == (
+                    world.analyst_a)
+                assert superseded_events[0].details.get(
+                    "reason") == "superseded"
+                assert superseded_events[0].project_id == project_id
+
+                # ---------------- pair identity ignores email case
+                mixed = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": "Mixed.Case@Example.com"}).json()
+                # the display form keeps the local part as entered; the
+                # validator lowercases the domain, which is its own
+                # correct normalisation — domains are case-insensitive
+                assert mixed["email"] == "Mixed.Case@example.com", (
+                    "the display form must keep the address's local"
+                    " part as entered")
+                folded = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": "mixed.case@example.com"}).json()
+                assert _pending_invitations_count(
+                    project_id, "MIXED.CASE@EXAMPLE.COM") == 1, (
+                    "one mailbox holds two pending invitations because"
+                    " the pair key distinguished upper from lower case")
+                with database.SessionLocal() as session:
+                    earlier_mixed = session.get(
+                        Invitation, uuid.UUID(mixed["id"]))
+                    assert earlier_mixed is not None
+                    assert earlier_mixed.revoked_at is not None, (
+                        "the case-variant pair's earlier invitation was"
+                        " not revoked")
+                    assert earlier_mixed.email == (
+                        "Mixed.Case@example.com")
+
+                # ------------------------------- idempotent revocation
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations"
+                    f"/{second['id']}/revoke",
+                    headers=_auth(analyst))
+                assert response.status_code == 200, response.text
+                revoked = response.json()
+                assert revoked["revoked_at"] is not None
+                assert revoked["accepted_at"] is None
+                assert len(_audit_rows(
+                    object_id=second["id"],
+                    action="invitation.revoked")) == 1
+                with database.SessionLocal() as session:
+                    stamp = session.get(
+                        Invitation, uuid.UUID(second["id"])).revoked_at
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations"
+                    f"/{second['id']}/revoke",
+                    headers=_auth(analyst))
+                assert response.status_code == 200, response.text
+                assert response.json()["revoked_at"] == revoked[
+                    "revoked_at"], "the second revoke changed the stamp"
+                with database.SessionLocal() as session:
+                    assert session.get(
+                        Invitation, uuid.UUID(second["id"])
+                    ).revoked_at == stamp
+                assert len(_audit_rows(
+                    object_id=second["id"],
+                    action="invitation.revoked")) == 1, (
+                    "the idempotent revoke wrote a second event")
+
+                # a revoked pair may be invited again: the pending slot
+                # is free once nothing pending holds it
+                third = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": _INVITEE_EMAIL}).json()
+                assert _pending_invitations_count(
+                    project_id, _INVITEE_EMAIL) == 1
+
+                # an accepted invitation is not revokable: acceptance
+                # is a fact about the world, and a row that is both
+                # accepted and revoked answers no question honestly
+                from app.models.base import utcnow
+
+                with database.SessionLocal() as session:
+                    session.get(
+                        Invitation, uuid.UUID(third["id"])
+                    ).accepted_at = utcnow()
+                    session.commit()
+                events_before_third = len(_audit_rows(
+                    object_id=third["id"]))
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations"
+                    f"/{third['id']}/revoke",
+                    headers=_auth(analyst))
+                _assert_error_shape(response, status=409, code="conflict")
+                with database.SessionLocal() as session:
+                    still_accepted = session.get(
+                        Invitation, uuid.UUID(third["id"]))
+                    assert still_accepted is not None
+                    assert still_accepted.revoked_at is None, (
+                        "an accepted invitation was revoked")
+                assert len(_audit_rows(
+                    object_id=third["id"])) == events_before_third
+
+                # the list answers with the pair's history, no tokens
+                response = client.get(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst))
+                assert response.status_code == 200, response.text
+                history = response.json()
+                assert {row["id"] for row in history} == {
+                    first["id"], second["id"], third["id"], mixed["id"],
+                    folded["id"]}
+                material = _token_material(_token_from_url(
+                    first["invitation_url"]))
+                for needle in material:
+                    assert needle not in response.text
+
+            # -------- a second email on a draft project: both invited
+            with _project_in_status(world) as project_id:
+                one = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": "first.address@example.com"})
+                two = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": "second.address@example.com"})
+                assert one.status_code == 201, one.text
+                assert two.status_code == 201, two.text
+                from app.models import Project as ProjectRow
+
+                with database.SessionLocal() as session:
+                    project = session.get(ProjectRow, project_id)
+                    assert project is not None
+                    assert project.status == "invited", project.status
+                moves = [row for row in _audit_rows(
+                    object_id=str(project_id),
+                    action="project.updated")
+                    if "status_to" in row.details]
+                assert len(moves) == 1, moves
+
+            # ------------------------ a non-draft project keeps its status
+            with _project_in_status(world, "in_progress") as project_id:
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": _INVITEE_EMAIL})
+                assert response.status_code == 201, response.text
+                from app.models import Project as ProjectRow
+
+                with database.SessionLocal() as session:
+                    project = session.get(ProjectRow, project_id)
+                    assert project is not None
+                    assert project.status == "in_progress", (
+                        "a non-draft project's status moved on invitation")
+                assert not [row for row in _audit_rows(
+                    object_id=str(project_id))
+                    if "status_to" in row.details], (
+                    "a status move was audited for a non-draft project")
+
+            # ---------------------------- archived: 409, nothing written
+            with _project_in_status(world, "archived") as project_id:
+                from app.models import Project as ProjectRow
+
+                with database.SessionLocal() as session:
+                    project = session.get(ProjectRow, project_id)
+                    assert project is not None
+                    updated_before = project.updated_at
+                events_before = len(_audit_rows())
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": _INVITEE_EMAIL})
+                _assert_error_shape(response, status=409, code="conflict")
+                with database.SessionLocal() as session:
+                    assert session.execute(
+                        select(func.count()).select_from(Invitation).where(
+                            Invitation.project_id == project_id)
+                    ).scalar_one() == 0, (
+                        "an invitation was written for an archived project")
+                assert len(_audit_rows()) == events_before, (
+                    "an audit event was written for an archived project")
+                with database.SessionLocal() as session:
+                    project = session.get(ProjectRow, project_id)
+                    assert project is not None
+                    assert project.updated_at == updated_before
+
+            # ------------------------ the foreign id: 404, nothing moved
+            beta = client.post(
+                f"/api/v1/admin/projects/{world.project_b1}/invitations",
+                headers=_auth(owner_b),
+                json={"email": "beta.client@example.com"}).json()
+            for path in (
+                # another organisation's invitation, by org A
+                f"/api/v1/admin/projects/{world.project_a1}/invitations"
+                f"/{beta['id']}/revoke",
+                # org B's own invitation under a foreign project id
+                f"/api/v1/admin/projects/{world.project_b1}/invitations"
+                f"/{uuid.uuid4()}/revoke",
+            ):
+                response = client.post(
+                    path, headers=_auth(analyst if "a1" in path else owner_b))
+                _assert_error_shape(response, status=404, code="not_found")
+            with database.SessionLocal() as session:
+                untouched = session.get(Invitation, uuid.UUID(beta["id"]))
+                assert untouched is not None
+                assert untouched.revoked_at is None, (
+                    "a refused revoke touched the other side")
+            response = client.post(
+                f"/api/v1/admin/projects/{world.project_a1}/invitations"
+                f"/{beta['id']}/revoke",
+                headers=_auth(owner_b))
+            _assert_error_shape(response, status=404, code="not_found")
+
+
+def test_ac_5_pair_race_postgres(tmp_path: Path) -> None:
+    """AC-5's race: the partial unique index is what holds the pair.
+
+    Postgres only (the SQLite leg skips: the index violation under
+    concurrency is the proof here, and the Postgres leg runs every
+    test). Two direct pending inserts for one project-and-email pair:
+    the second is refused by the partial unique index itself, while
+    the same pair with the earlier row revoked, and a different email
+    for the same project, both pass — the index holds exactly the
+    "one pending per pair" rule. Then two concurrent creations through
+    the route: whatever the interleaving, the database never holds two
+    pending rows for the pair.
+    """
+    if not the_bootstrap.IS_POSTGRES:
+        pytest.skip("the partial index race is proven on the Postgres leg")
+    from sqlalchemy.exc import IntegrityError
+
+    from app.core import database
+    from app.invitations.tokens import hash_invitation_token  # red-first
+    from app.models import Invitation
+
+    with _database_world(tmp_path) as world:
+        analyst = _mint(world.analyst_a)
+        with _invitation_settings(_INVITATION_BASE), \
+                _project_in_status(world) as project_id:
+
+                def _pending(email: str, token: str) -> Invitation:
+                    """Build one pending invitation row for the pair."""
+                    import datetime
+
+                    from app.models.base import utcnow
+
+                    return Invitation(
+                        id=uuid.uuid4(), organisation_id=world.org_a,
+                        project_id=project_id, email=email, role="client",
+                        email_key=email.casefold(),
+                        token_hash=hash_invitation_token(token),
+                        expires_at=utcnow() + datetime.timedelta(days=14))
+
+                # the index refuses the second pending row for a pair
+                with database.SessionLocal() as session:
+                    session.add(_pending(
+                        _INVITEE_EMAIL, "race-first-token-value"))
+                    session.commit()
+                    session.add(_pending(
+                        _INVITEE_EMAIL, "race-second-token-value"))
+                    with pytest.raises(IntegrityError) as refused:
+                        session.commit()
+                    assert "uq_invitations_pending_pair" in str(
+                        refused.value), (
+                        "the refusal did not name the partial index:"
+                        f" {refused.value}")
+                    session.rollback()
+
+                    # a different email passes; a revoked earlier row
+                    # frees the pair's pending slot
+                    from app.models.base import utcnow
+
+                    session.add(_pending(
+                        "other.pair@example.com", "race-other-token"))
+                    session.execute(
+                        Invitation.__table__.update().where(
+                            Invitation.email == _INVITEE_EMAIL
+                        ).values(revoked_at=utcnow()))
+                    session.commit()
+                    session.add(_pending(
+                        _INVITEE_EMAIL, "race-third-token-value"))
+                    session.commit()
+                    session.rollback()
+
+                # two concurrent creations through the route
+                first_client, second_client = _client(), _client()
+                barrier = threading.Barrier(2)
+                outcomes: dict[str, int] = {}
+
+                def _create(name: str, which: TestClient) -> None:
+                    """One creation, released by the barrier."""
+                    barrier.wait(timeout=30)
+                    response = which.post(
+                        f"/api/v1/admin/projects/{project_id}"
+                        "/invitations",
+                        headers=_auth(analyst),
+                        json={"email": "raced.pair@example.com"})
+                    outcomes[name] = response.status_code
+
+                threads = [
+                    threading.Thread(
+                        target=_create, args=("one", first_client)),
+                    threading.Thread(
+                        target=_create, args=("two", second_client)),
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=60)
+                assert not any(
+                    thread.is_alive() for thread in threads), (
+                    "a creation thread did not finish")
+                assert set(outcomes.values()) <= {200, 201, 409}, outcomes
+                assert _pending_invitations_count(
+                    project_id, "raced.pair@example.com") == 1, (
+                    f"the race left more than one pending row: {outcomes}")
+
+                # two concurrent revokes of the surviving invitation:
+                # both answer 200, one stamp and one event exist
+                survivor = next(
+                    row for row in _invitation_rows(world.org_a)
+                    if row.email == "raced.pair@example.com"
+                    and row.revoked_at is None)
+                survivor_id = str(survivor.id)
+                del survivor
+
+                def _revoke(name: str, which: TestClient) -> None:
+                    """One revoke, released by the barrier."""
+                    barrier_revoke.wait(timeout=30)
+                    response = which.post(
+                        f"/api/v1/admin/projects/{project_id}"
+                        f"/invitations/{survivor_id}/revoke",
+                        headers=_auth(analyst))
+                    revoke_outcomes[name] = response.status_code
+
+                barrier_revoke = threading.Barrier(2)
+                revoke_outcomes: dict[str, int] = {}
+                threads = [
+                    threading.Thread(
+                        target=_revoke, args=("one", first_client)),
+                    threading.Thread(
+                        target=_revoke, args=("two", second_client)),
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=60)
+                assert not any(
+                    thread.is_alive() for thread in threads), (
+                    "a revoke thread did not finish")
+                assert set(revoke_outcomes.values()) == {200}, (
+                    revoke_outcomes)
+                with database.SessionLocal() as session:
+                    stamps = session.execute(
+                        select(Invitation.revoked_at).where(
+                            Invitation.id == uuid.UUID(survivor_id))
+                    ).scalars().all()
+                assert len(stamps) == 1 and stamps[0] is not None
+                assert len(_audit_rows(
+                    object_id=survivor_id,
+                    action="invitation.revoked")) == 1, (
+                    "two concurrent revokes wrote two events")
+
+        # two concurrent creations for different emails on one
+        # draft project: both succeed, the move happens once
+        with _invitation_settings(_INVITATION_BASE), \
+                _project_in_status(world) as project_id:
+            barrier_two = threading.Barrier(2)
+            two_outcomes: dict[str, int] = {}
+
+            def _invite(name: str, email: str,
+                        which: TestClient) -> None:
+                """One creation, released by the barrier."""
+                barrier_two.wait(timeout=30)
+                response = which.post(
+                    f"/api/v1/admin/projects/{project_id}"
+                    "/invitations",
+                    headers=_auth(analyst),
+                    json={"email": email})
+                two_outcomes[name] = response.status_code
+
+            threads = [
+                threading.Thread(target=_invite, args=(
+                    "one", "left.address@example.com", first_client)),
+                threading.Thread(target=_invite, args=(
+                    "two", "right.address@example.com", second_client)),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=60)
+            assert not any(
+                thread.is_alive() for thread in threads), (
+                "a creation thread did not finish")
+            assert two_outcomes == {
+                "one": 201, "two": 201}, two_outcomes
+            from app.models import Project as ProjectRow
+
+            with database.SessionLocal() as session:
+                project = session.get(ProjectRow, project_id)
+                assert project is not None
+                assert project.status == "invited", project.status
+            assert len([row for row in _audit_rows(
+                object_id=str(project_id),
+                action="project.updated")
+                if "status_to" in row.details]) == 1
+
+
+def test_ac_5_move_consults_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-5's guard: the move to ``invited`` goes through the table.
+
+    The route consults :func:`transition_allowed` before it writes
+    the move, so a status table that no longer carries the
+    ``draft → invited`` edge is refused with 409 having written
+    nothing — the route never performs a move the closed table does
+    not own, whatever literals its own code could have carried. The
+    refusal leaves no invitation, no event and the project in
+    ``draft``.
+    """
+    from app.api.v1 import admin_invitations  # this order's own routes
+    from app.core import database
+    from app.models import Project as ProjectRow
+
+    client = _client()
+    with _database_world(tmp_path) as world:
+        analyst = _mint(world.analyst_a)
+        with _invitation_settings(_INVITATION_BASE), \
+                _project_in_status(world) as project_id:
+            rows_before = _invitation_rows_count(world.org_a)
+            events_before = len(_audit_rows())
+            monkeypatch.setattr(
+                admin_invitations, "transition_allowed",
+                lambda current, target: False)
+            try:
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}"
+                    "/invitations",
+                    headers=_auth(analyst),
+                    json={"email": _INVITEE_EMAIL})
+            finally:
+                monkeypatch.undo()
+            _assert_error_shape(
+                response, status=409, code="conflict")
+            assert _invitation_rows_count(
+                world.org_a) == rows_before, (
+                "a refused move still created an invitation")
+            assert len(_audit_rows()) == events_before, (
+                "a refused move still wrote an event"
+            )
+            with database.SessionLocal() as session:
+                project = session.get(ProjectRow, project_id)
+                assert project is not None
+                assert project.status == "draft", (
+                    "a refused move still changed the status")
+
+
+def test_ac_6(tmp_path: Path) -> None:
+    """AC-6: a client cannot read invitations, on live Postgres.
+
+    Through a project member's own request session — the identity the
+    request path runs under — an unscoped ``SELECT`` on ``invitations``
+    returns zero rows, and the same on ``org_members`` and
+    ``audit_events``, even for the member's own project and the
+    invitation that let them in. Another organisation's owner gets
+    zero rows on ``invitations``. An organisation member reads and
+    writes their own organisation's invitations through their own
+    session and gets zero rows for another organisation's.
+    """
+    from app.core.database import open_request_session
+    from app.core.rls import invitation_policies  # red-first: this order's own module
+    from app.models import AuditEvent, Invitation, OrgMember
+
+    del invitation_policies
+    if not the_bootstrap.IS_POSTGRES:
+        pytest.skip("row-level security is proved on the Postgres leg")
+    client = _client()
+    with _database_world(tmp_path) as world:
+        owner_b = _mint(world.owner_b)
+        with _invitation_settings(_INVITATION_BASE):
+
+            # the invitation that let the client in: accepted, on the
+            # member's own project, naming the member's user id
+            import datetime
+
+            from app.core import database
+            from app.invitations.tokens import hash_invitation_token
+            from app.models.base import utcnow
+
+            with database.SessionLocal() as session:
+                session.add(Invitation(
+                    id=uuid.uuid4(), organisation_id=world.org_a,
+                    project_id=world.project_a1,
+                    email=_INVITEE_EMAIL, role="client",
+                    email_key=_INVITEE_EMAIL.casefold(),
+                    token_hash=hash_invitation_token(
+                        "the-invitation-that-let-them-in"),
+                    expires_at=utcnow() + datetime.timedelta(days=14),
+                    accepted_at=utcnow(),
+                    accepted_by_user_id=world.client_user_a1))
+                session.commit()
+
+            # the client's own session: zero rows, three tables
+            with open_request_session(world.client_user_a1) as session:
+                assert list(session.scalars(
+                    select(Invitation))) == [], (
+                    "a project member read invitations")
+                assert list(session.scalars(
+                    select(OrgMember))) == [], (
+                    "a project member read organisation members")
+                assert list(session.scalars(
+                    select(AuditEvent))) == [], (
+                    "a project member read audit events")
+
+            # another organisation's owner: zero rows on invitations
+            with open_request_session(world.owner_b) as session:
+                assert list(session.scalars(select(Invitation))) == []
+
+            # an organisation member: own rows, a write, and no other's
+            with open_request_session(world.analyst_a) as session:
+                visible = list(session.scalars(select(Invitation)))
+                assert [row.organisation_id for row in visible] == [
+                    world.org_a] * len(visible)
+                assert visible, "the organisation member saw nothing"
+                written = Invitation(
+                    id=uuid.uuid4(), organisation_id=world.org_a,
+                    project_id=world.project_a1,
+                    email="probe@example.com", role="client",
+                    email_key="probe@example.com",
+                    token_hash=hash_invitation_token("probe-token"),
+                    expires_at=utcnow() + datetime.timedelta(days=14))
+                session.add(written)
+                session.flush()
+
+            client.post(
+                f"/api/v1/admin/projects/{world.project_b1}/invitations",
+                headers=_auth(owner_b),
+                json={"email": "beta.six@example.com"})
+            with open_request_session(world.analyst_a) as session:
+                rows = list(session.scalars(select(Invitation)))
+                assert rows, "the organisation member's rows vanished"
+                assert all(
+                    row.organisation_id == world.org_a for row in rows), (
+                    "another organisation's invitations leaked through")
+                assert "beta.six@example.com" not in [
+                    row.email for row in rows]
+            with open_request_session(world.owner_b) as session:
+                assert [row.email for row in session.scalars(
+                    select(Invitation))] == ["beta.six@example.com"]
+
+
+def test_ac_5_supersede_window_postgres(tmp_path: Path) -> None:
+    """AC-5's supersede window: an event only for a row the route stamped.
+
+    Postgres only (the SQLite leg skips: the direct write from a second
+    connection cannot land between the route's statements there without
+    a lock refusal). A revoke lands between the creation route's
+    supersede select and its update — the window the ids were selected
+    in — and the update's ``RETURNING`` decides what the route may
+    record: the row keeps the first writer's stamp, the creation
+    records no ``invitation.revoked`` event for a row it did not
+    stamp, and the pair still ends with exactly one pending invitation.
+    """
+    if not the_bootstrap.IS_POSTGRES:
+        pytest.skip("the supersede window is proven on the Postgres leg")
+    from app.api.v1 import admin_invitations
+    from app.core import database
+    from app.models import Invitation
+    from app.models.base import utcnow
+
+    window_email = "window.pair@example.com"
+    client = _client()
+    with _database_world(tmp_path) as world:
+        analyst = _mint(world.analyst_a)
+        with _invitation_settings(_INVITATION_BASE), \
+                _project_in_status(world, "in_progress") as project_id:
+
+            # the pair's first pending invitation, created normally
+            first = client.post(
+                f"/api/v1/admin/projects/{project_id}/invitations",
+                headers=_auth(analyst),
+                json={"email": window_email}).json()
+            del first
+
+            real_update = admin_invitations.update
+            calls = {"count": 0}
+
+            def _revoking_update(*args: object, **kwargs: object) -> object:
+                """Run the real update, after a revoke lands first.
+
+                The first update the creation route issues is the
+                supersede itself; the concurrent revoke is made to land
+                between the select that gathered the ids and this
+                statement, through a second connection.
+                """
+                calls["count"] += 1
+                if calls["count"] == 1:
+                    with database.SessionLocal() as direct:
+                        direct.execute(
+                            real_update(Invitation)
+                            .where(
+                                Invitation.project_id == project_id,
+                                Invitation.email_key == (
+                                    window_email.casefold()),
+                                Invitation.revoked_at.is_(None))
+                            .values(revoked_at=utcnow(),
+                                    updated_at=utcnow()))
+                        direct.commit()
+                return real_update(*args, **kwargs)
+
+            monkeypatch_window = pytest.MonkeyPatch()
+            monkeypatch_window.setattr(
+                admin_invitations, "update", _revoking_update)
+            try:
+                response = client.post(
+                    f"/api/v1/admin/projects/{project_id}/invitations",
+                    headers=_auth(analyst),
+                    json={"email": window_email})
+            finally:
+                monkeypatch_window.undo()
+            assert response.status_code == 201, response.text
+            second = response.json()
+            assert calls["count"] == 1, calls
+
+            with database.SessionLocal() as session:
+                rows = list(session.scalars(
+                    select(Invitation).where(
+                        Invitation.project_id == project_id,
+                        Invitation.email_key == window_email.casefold())
+                ).all())
+            assert len(rows) == 2, [row.email for row in rows]
+            earlier = next(
+                row for row in rows if row.revoked_at is not None)
+            later = next(
+                row for row in rows if row.revoked_at is None)
+            assert later.accepted_at is None
+            # the row carries one stamp — the concurrent writer's — and
+            # no event at all: the route never recorded a revoke for a
+            # row it did not stamp
+            assert _pending_invitations_count(
+                project_id, window_email) == 1
+            assert len(_audit_rows(
+                object_id=str(earlier.id),
+                action="invitation.revoked")) == 0, (
+                "the creation recorded an event for a row the window"
+                " had already revoked")
+            # and the creation event reports what actually happened
+            created_events = _audit_rows(
+                object_id=second["id"], action="invitation.created")
+            assert len(created_events) == 1
+            assert created_events[0].details.get("superseded") == 0, (
+                created_events[0].details)
+
+
+def test_ac_4_data_error_backstop_postgres(
+    tmp_path: Path, log_capture: object,
+) -> None:
+    """AC-4's backstop: a value too long for a column is a 422, not a 500.
+
+    Postgres only (SQLite does not enforce string column lengths, so
+    the overflow cannot happen there). The token hash is made to exceed
+    its column at the flush — the shape of failure any future column
+    cap could produce — and the route must answer 422, log the
+    exception's class name alone, and write neither the invitation nor
+    an audit row. A 500 here would hand the unhandled-exception log a
+    dump of the statement's parameters: row values, on a public
+    repository's log.
+    """
+    if not the_bootstrap.IS_POSTGRES:
+        pytest.skip("column-length enforcement is proven on Postgres")
+    from app.api.v1 import admin_invitations
+
+    client = _client()
+    with _database_world(tmp_path) as world:
+        analyst = _mint(world.analyst_a)
+        with _invitation_settings(_INVITATION_BASE):
+            rows_before = _invitation_rows_count(world.org_a)
+            events_before = len(_audit_rows(
+                organisation_id=world.org_a))
+            oversized = "x" * 300
+            monkeypatch_hash = pytest.MonkeyPatch()
+            monkeypatch_hash.setattr(
+                admin_invitations, "hash_invitation_token",
+                lambda token: oversized)
+            try:
+                log_capture.lines.clear()
+                response = client.post(
+                    f"/api/v1/admin/projects/{world.project_a1}"
+                    "/invitations",
+                    headers=_auth(analyst),
+                    json={"email": "backstop@example.com"})
+            finally:
+                monkeypatch_hash.undo()
+            _assert_error_shape(
+                response, status=422, code="validation_error")
+            assert _invitation_rows_count(
+                world.org_a) == rows_before, (
+                "a refused overflow wrote an invitation row")
+            assert len(_audit_rows(
+                organisation_id=world.org_a)) == events_before
+            assert not any(
+                "unhandled exception" in line
+                for line in log_capture.lines), (
+                "the column overflow reached the unhandled-exception"
+                " handler")
+            assert not any(
+                oversized in line for line in log_capture.lines), (
+                "the overflowed value reached a log line")

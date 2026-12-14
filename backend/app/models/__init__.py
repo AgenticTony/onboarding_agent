@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
 from app.models.findings import Finding
+from app.models.invitations import Invitation
 from app.models.requirements import (
     OpenQuestion,
     Requirement,
@@ -29,6 +30,7 @@ __all__ = [
     "Base",
     "Client",
     "Finding",
+    "Invitation",
     "OpenQuestion",
     "OrgMember",
     "Organisation",
