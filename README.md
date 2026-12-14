@@ -2,7 +2,7 @@
 
 A multi-client web application in which a client describes a software project to an AI interview agent, and a development organisation receives an approved, evidence-backed requirements document and a handover package. The client can answer by text; voice follows on the same engine.
 
-**Status:** planning complete, backend skeleton in place (2026-12-14). M1 is the text-first release, in English and Swedish; see the milestone table in `PRD.md` §12. The repository is public: nothing confidential belongs in it.
+**Status:** planning complete, backend and frontend skeletons in place (2026-12-14). M1 is the text-first release, in English and Swedish; see the milestone table in `PRD.md` §12. The repository is public: nothing confidential belongs in it.
 
 ## Start here
 
@@ -14,7 +14,7 @@ A multi-client web application in which a client describes a software project to
 | Know why a choice was made, or what is still undecided | `DECISIONS.md` |
 | Run the factory against this repository | `.factory/tasks.json` and `.factory/project.yaml` |
 | Run the backend locally | The next section |
-| Run the frontend | Not yet possible: WO-03 creates it and completes this row |
+| Run the frontend locally | `frontend/README.md` |
 
 ## Backend
 
@@ -54,7 +54,7 @@ PRD.md  ARCHITECTURE.md  BUILD-ORDER.md  DECISIONS.md  CLAUDE.md   the plan
 .factory/        the work orders as a machine contract and the project adapter
 scripts/         check_queue_sync.py: keeps the build order and the contract equal
 backend/         FastAPI service: app factory, settings, JSON logging, error shape
-frontend/         Next.js application (from WO-03)
+frontend/        Next.js application: App Router, design tokens, primitives, i18n, Vercel config
 voice/           LiveKit voice agent (from M2)
 docs/  legal/  ops/   created by the work orders that need them
 ```

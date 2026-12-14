@@ -401,7 +401,8 @@
       "risk": [
         "rls",
         "migration",
-        "new_dependency"
+        "new_dependency",
+        "deploy"
       ],
       "gates": {
         "spec_approval": true,
@@ -417,13 +418,16 @@
           "backend/alembic/**",
           "backend/alembic.ini",
           "backend/tests/**",
-          "backend/requirements*"
+          "backend/requirements*",
+          ".github/workflows/ci.yml",
+          "backend/.env.example",
+          "README.md"
         ]
       },
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "The tenancy model is explicit: one base model with a non-null `organisation_id` and an index that every tenant table inherits; a test walks the ORM metadata and fails for any table outside the published allowlist (`alembic_version`) that lacks the column, and asserts every tenant table is enabled and forced under row-level security in the policy source.",
+          "text": "The tenancy model is explicit: one base model with a non-null `organisation_id` and an index that every tenant-owned table inherits (`organisations` is the tenant root keyed by `id`); a test walks the ORM metadata and fails for any table outside the published `organisation_id` allowlist (`alembic_version`, `organisations`) that lacks the column, and asserts every tenant table outside `alembic_version` (including `organisations`) is enabled and forced under row-level security in the policy source.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo04.py::test_ac_1"
@@ -439,7 +443,7 @@
         },
         {
           "id": "AC-3",
-          "text": "Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.",
+          "text": "Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, the documented organisation-member policy and (where `ARCHITECTURE.md` §4 grants project-member access) the project-member policy — leaving tables with no client access deny-all for project members — and grants nothing to `anon`.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo04.py::test_ac_3"
@@ -455,7 +459,7 @@
         },
         {
           "id": "AC-5",
-          "text": "Postgres-only: a project member sees rows of their own project only, never another project of the same organisation, and can never read invitations, organisation members or audit events; an organisation member sees every row of their organisation and no row of another.",
+          "text": "Postgres-only: a project member sees rows of their own project only, never another project of the same organisation, and can never read organisations, clients, organisation members, project members or audit events (invitations are added and tested in WO-06); an organisation member sees every row of their organisation and no row of another.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo04.py::test_ac_5"

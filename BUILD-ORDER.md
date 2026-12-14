@@ -50,9 +50,9 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 |---|---|---|---|---|---|---|---|---|
 | **WO-00** | [Owner prerequisites](#wo-00--owner-prerequisites) | 0 | owner_only | — | — | — | S | done 2026-12-13 |
 | **WO-01** | [Decision: interface and interview languages for M1](#wo-01--decision-interface-and-interview-languages-for-m1) | 0 | owner_only | M1 | — | — | S | done 2026-12-13 |
-| **WO-02** | [Backend walking skeleton](#wo-02--backend-walking-skeleton) | 1 | build | M1 | WO-00 | privacy, new_dependency, deploy | M | not started |
-| **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | not started |
-| **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency | M | not started |
+| **WO-02** | [Backend walking skeleton](#wo-02--backend-walking-skeleton) | 1 | build | M1 | WO-00 | privacy, new_dependency, deploy | M | merged 2026-12-14 (PR #4) |
+| **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step open) |
+| **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | in progress (S1) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | not started |
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | not started |
 | **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration | M | not started |
@@ -199,6 +199,8 @@ Owner steps (not buildable by a session):
 
 1. After the first push, confirm the GitHub Actions backend and docker jobs are green on `main` and that branch protection requires them.
 
+**Execution record — 2026-12-14.** Merged via PR #4 (`e419e22`, 17 tests, `backend (sqlite)`, `backend (postgres)` and `docker` green on `main`; all three plus `frontend` and `GitGuardian Security Checks` required on `main` with `strict: true` — owner step complete). Deviations: `httpx2` replaces `httpx` (ADR-029), `PORTAL_ENV` defaults to `production` (ADR-030), and the CI Postgres 17 service container authenticates via `POSTGRES_HOST_AUTH_METHOD: trust` with no hardcoded password in `.github/workflows/ci.yml`. Carried forward: scalar echo under non-secret field names in 422s; lock checker does not check ranges or hashes; uvicorn needs `--forwarded-allow-ips` behind Render (WO-07/WO-27); Dockerfile pins `python:3.12-slim` by tag only.
+
 ### WO-03 — Frontend walking skeleton
 
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-00 · **Risk:** `new_dependency`, `deploy` · **Size:** M
@@ -229,9 +231,11 @@ Owner steps (not buildable by a session):
 
 1. Create the Vercel project from the GitHub repository with `frontend` as its Root Directory (the project root, where `vercel.json` is read), confirm the function region reads Frankfurt in the project settings as well as in `frontend/vercel.json`, add `PORTAL_API_BASE_URL` to the project's environment variables, and check that the first preview deployment builds.
 
+**Execution record — 2026-12-14.** Merged via PR #3 (`7edbce5`, 28 unit tests, `frontend` CI green on `main`; required check active). Deviations: `vercel.json` placed at `frontend/vercel.json` (ADR-028) and `tsx` added as test loader (ADR-027). Owner step (creating the Vercel project) remains open. Carried forward: opt-out comment must precede copy on the line; `.jsx` proof test uses `src/components/` as scratch; locale tags and `<option value>` are flagged without opt-out; lone lowercase strings in plain code pass; token contrast (`--success`, `--warning`, `--line`) for design pass; ESLint 10 peer warnings from `eslint-config-next`.
+
 ### WO-04 — Database core, tenancy and row-level security
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-02 · **Risk:** `rls`, `migration`, `new_dependency` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-02 · **Risk:** `rls`, `migration`, `new_dependency`, `deploy` · **Size:** M
 
 Tenant isolation is the property the product must never lose, so it is enforced in the database from the first table. The design is the one JobFinderOS proved on the same stack: request-path transactions run as the `authenticated` role with the verified subject claim set, jobs and boot run as the table owner, and every policy lives in one place. SQLite has no row-level security; that leg proves the application logic and the Postgres leg proves isolation, and CI refuses a skipped test on that leg.
 
@@ -243,16 +247,16 @@ Tenant isolation is the property the product must never lose, so it is enforced 
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo04.py` (`test_ac_1` …)):
 
-- AC-1 The tenancy model is explicit: one base model with a non-null `organisation_id` and an index that every tenant table inherits; a test walks the ORM metadata and fails for any table outside the published allowlist (`alembic_version`) that lacks the column, and asserts every tenant table is enabled and forced under row-level security in the policy source.
+- AC-1 The tenancy model is explicit: one base model with a non-null `organisation_id` and an index that every tenant-owned table inherits (`organisations` is the tenant root keyed by `id`); a test walks the ORM metadata and fails for any table outside the published `organisation_id` allowlist (`alembic_version`, `organisations`) that lacks the column, and asserts every tenant table outside `alembic_version` (including `organisations`) is enabled and forced under row-level security in the policy source.
 - AC-2 A request session is opened only with a verified principal and sets, inside the same transaction, role `authenticated` and the principal's subject; without a principal it sets no subject, so policies match nothing. A source-level test proves the request factory is the only place the subject claim is written.
-- AC-3 Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, a policy for an organisation member and a project member, and grants nothing to `anon`.
+- AC-3 Policies live in one package (`backend/app/core/rls/`) as idempotent SQL applied by the migrations and by the test bootstrap through one `apply_rls(connection)`; on SQLite it is a documented no-op. The package holds one module per group of tables and one registry line per module, so two work orders never edit the same policy file. A test asserts the package defines, for every tenant table, the documented organisation-member policy and (where `ARCHITECTURE.md` §4 grants project-member access) the project-member policy — leaving tables with no client access deny-all for project members — and grants nothing to `anon`.
 - AC-4 Postgres-only trap test: with two organisations seeded through the service session, an unscoped `SELECT` on every tenant table through a request session returns only the principal's organisation's rows, and zero rows without a principal. Revert-checked: removing the claim propagation makes the test fail.
-- AC-5 Postgres-only: a project member sees rows of their own project only, never another project of the same organisation, and can never read invitations, organisation members or audit events; an organisation member sees every row of their organisation and no row of another.
+- AC-5 Postgres-only: a project member sees rows of their own project only, never another project of the same organisation, and can never read organisations, clients, organisation members, project members or audit events (invitations are added and tested in WO-06); an organisation member sees every row of their organisation and no row of another.
 - AC-6 Migrations run from an empty database to head and back to base on Postgres and SQLite, and the chain has exactly one head. Every migration that creates a tenant table applies the policy package, so a test that steps through each migration on Postgres finds row-level security enabled on every tenant table at every step.
 - AC-7 The test bootstrap never touches a live database: `conftest.py` is the only writer of the database setting; on Postgres it accepts only a database whose name ends in `_test` or `_ci`, and a guard aborts the session otherwise (proved by pointing it at a name without the suffix).
 - AC-8 CI's Postgres leg runs the whole suite against a Postgres service with the roles and schemas the application expects, created by the test bootstrap, and fails when any test is skipped on that leg (a source-level test pins the guard step).
 
-**Scope:** `backend/app/core/database.py`, `backend/app/core/rls/**`, `backend/app/models/**`, `backend/app/core/config.py`, `backend/alembic/**`, `backend/alembic.ini`, `backend/tests/**`, `backend/requirements*`
+**Scope:** `backend/app/core/database.py`, `backend/app/core/rls/**`, `backend/app/models/**`, `backend/app/core/config.py`, `backend/alembic/**`, `backend/alembic.ini`, `backend/tests/**`, `backend/requirements*`, `.github/workflows/ci.yml`, `backend/.env.example`, `README.md`
 
 **Dependencies added:** `pypi:sqlalchemy`, `pypi:alembic`, `pypi:psycopg`, `pypi:psycopg-binary`
 
