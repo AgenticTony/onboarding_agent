@@ -1390,6 +1390,7 @@
           "backend/app/llm/**",
           "backend/app/models/ai_calls.py",
           "backend/app/models/__init__.py",
+          "backend/app/models/tenants.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
