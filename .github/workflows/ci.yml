@@ -31,9 +31,13 @@ jobs:
           # Only the postgres leg points the suite at a database. The
           # database name ends in _ci, the naming rule the test bootstrap
           # refuses to bend (ARCHITECTURE.md §13). No password segment:
-          # the service container authenticates by trust.
+          # the service container authenticates by trust. The same leg
+          # writes the JUnit report its no-skip guard reads: skipping a
+          # test on the leg that proves isolation would hollow the gate
+          # (WO-04 AC-8).
           - database: postgres
             portal_test_database_url: postgresql://postgres@localhost:5432/postgres_ci
+            pytest_report_args: --junitxml=/tmp/pytest-postgres.xml
     services:
       postgres:
         image: postgres:17
@@ -73,7 +77,55 @@ jobs:
         working-directory: backend
         env:
           PORTAL_TEST_DATABASE_URL: ${{ matrix.portal_test_database_url }}
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q ${{ matrix.pytest_report_args }}
+      - name: Refuse any skipped test on the Postgres leg
+        # The Postgres leg is the only proof of tenant isolation
+        # (ARCHITECTURE.md §13); a skip there is a hole in that proof.
+        # The guard is stdlib-only and runs the report pytest just
+        # wrote: non-zero if any test was skipped (naming each one) or
+        # if no test ran at all.
+        if: matrix.database == 'postgres'
+        run: |
+          python - <<'PYEOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          report = sys.argv[1] if len(sys.argv) > 1 else "/tmp/pytest-postgres.xml"
+          root = ET.parse(report).getroot()
+          tests = 0
+          skipped = 0
+          skipped_names = []
+          for suite in root.iter("testsuite"):
+              tests += int(suite.get("tests", "0"))
+              skipped += int(suite.get("skipped", "0"))
+              for case in suite.iter("testcase"):
+                  if case.find("skipped") is not None:
+                      skipped_names.append(
+                          "{}::{}".format(
+                              case.get("classname") or "",
+                              case.get("name") or "",
+                          )
+                      )
+          problems = []
+          if tests == 0:
+              problems.append(
+                  "the Postgres leg ran no tests: {} reports tests=0".format(report)
+              )
+          if skipped_names:
+              problems.append(
+                  "the Postgres leg skipped tests, which this leg never allows:"
+              )
+              problems.extend("  SKIPPED " + name for name in skipped_names)
+          elif skipped:
+              problems.append(
+                  "the Postgres leg reports {} skipped test(s) with no names".format(
+                      skipped
+                  )
+              )
+          if problems:
+              sys.exit("\n".join(problems))
+          print("Postgres leg JUnit guard OK: {} tests, 0 skipped".format(tests))
+          PYEOF
 
   docker:
     # The deployment contract, exercised as CI: build the production image,
@@ -89,7 +141,15 @@ jobs:
         run: docker build -t oap-backend ./backend
       - name: Run the container, request /health, prove the user is not root
         run: |
-          docker run --rm -d -p 18080:8000 --name oap-backend-check oap-backend
+          # The image boots in production (ADR-030), and production has
+          # required PORTAL_DATABASE_URL since WO-04 S2. The URL names a
+          # database that is deliberately not running: engines connect
+          # lazily and /health touches no table, so a clean 200 here also
+          # proves the boot does not reach for the database. No password:
+          # the value is a pointer, never a credential.
+          docker run --rm -d -p 18080:8000 --name oap-backend-check \
+            -e PORTAL_DATABASE_URL=postgresql://postgres@localhost:5432/portal_check \
+            oap-backend
           # --retry-all-errors: the proxy accepts the port before uvicorn
           # boots, so "empty reply" must be retried, not just refused ports
           curl -fsS --retry 10 --retry-all-errors --retry-connrefused \

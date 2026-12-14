@@ -1,26 +1,34 @@
-"""Contract tests for WO-04, the database core (Slice S1).
+"""Contract tests for WO-04, the database core (Slices S1 and S2).
 
-``test_ac_1``, ``test_ac_6`` and ``test_ac_7`` mirror the acceptance
-criteria of ``BUILD-ORDER.md`` §WO-04 one for one, at the exact node ids
-the contract names. ``test_ac_6_postgres`` carries the Postgres-only half
-of AC-6 (per-step RLS verification, the ``auth.uid()`` shim and the
-hosted-Supabase sentinel) and skips itself on the SQLite leg — so
-``test_ac_6`` itself passes on both. The tests after the criteria pin
-what they imply: the six tables work as an ORM mapping, and ``apply_rls``
-is a documented no-op on SQLite.
+``test_ac_1`` … ``test_ac_8`` mirror the acceptance criteria of
+``BUILD-ORDER.md`` §WO-04 one for one, at the exact node ids the
+contract names. The Postgres-only halves (``test_ac_3_postgres``,
+``test_ac_6_postgres``, and the trap tests ``test_ac_4`` /
+``test_ac_5``) skip themselves on the SQLite leg — so their base tests
+pass on both — while the Postgres leg runs every one of them and
+refuses any skip at all (AC-8's JUnit guard). The tests after the
+criteria pin what they imply: the six tables work as an ORM mapping,
+composite foreign keys refuse cross-organisation references on both
+dialects, and ``apply_rls`` is a documented no-op on SQLite.
 
 The application imports sit inside the test functions on purpose: each
 criterion names its own missing thing, and the red run must show each
 test failing for its own reason, not the suite dying at collection. The
-bootstrap is imported at module level only because the Postgres variant's
-skipif needs it at decoration time.
+bootstrap is imported at module level only because the Postgres
+variants' skipif needs it at decoration time.
 """
 
 from __future__ import annotations
 
 import ast
+import dataclasses
 import os
+import re
+import subprocess
+import sys
+import textwrap
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import conftest as the_bootstrap
@@ -31,7 +39,7 @@ from sqlalchemy import UniqueConstraint, create_engine, select, text
 from sqlalchemy import inspect as sqlalchemy_inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.engine.interfaces import DBAPIConnection
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from alembic import command
@@ -259,6 +267,1331 @@ def test_ac_1() -> None:
         ), f"the fail-closed statements for {name} are wrong: {statements}"
 
 
+def _references_name(source: str, name: str) -> bool:
+    """Return whether a module's code references *name* at all.
+
+    Parsed, not text-matched: a mention inside a docstring or a string
+    literal is not a reference, and a comment is not either.
+
+    Args:
+        source: The module's source text.
+        name: The identifier to look for, bare or as an attribute.
+
+    Returns:
+        True when any expression in the module names it.
+    """
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Name) and node.id == name:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == name:
+            return True
+    return False
+
+
+def _sessionmaker_constructions(source: str) -> dict[str, int]:
+    """Return the names a module assigns ``sessionmaker(...)`` calls to.
+
+    Args:
+        source: The module's source text.
+
+    Returns:
+        A mapping of assigned name to construction count; only plain
+        ``name = sessionmaker(...)`` assignments count.
+    """
+    constructions: dict[str, int] = {}
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "sessionmaker"
+        ):
+            target = node.targets[0].id
+            constructions[target] = constructions.get(target, 0) + 1
+    return constructions
+
+
+def _create_engine_calls_outside_functions(source: str) -> list[int]:
+    """Return the line numbers of ``create_engine`` calls outside functions.
+
+    Args:
+        source: The module's source text.
+
+    Returns:
+        Lines of every ``create_engine`` call at module level — a module
+        that builds an engine while it imports also connects to a
+        database it was never given.
+    """
+    tree = ast.parse(source)
+    outside: list[int] = []
+
+    def _visit(node: ast.AST, in_function: bool) -> None:
+        for child in ast.iter_child_nodes(node):
+            inside = in_function or isinstance(
+                child, (ast.FunctionDef, ast.AsyncFunctionDef)
+            )
+            if (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == "create_engine"
+                and not in_function
+            ):
+                outside.append(child.lineno)
+            _visit(child, inside)
+
+    _visit(tree, False)
+    return outside
+
+
+def test_ac_2(tmp_path: Path) -> None:
+    """AC-2: two session factories, request identity inside the transaction.
+
+    Source level: ``app/core/database.py`` is the only module under
+    ``backend/app`` that so much as names ``sessionmaker``, it
+    constructs exactly two factories — ``SessionLocal`` and
+    ``RequestSessionLocal`` — and every ``create_engine`` call sits
+    inside a function, so no engine exists at import time. It is also
+    the only module that *writes* the subject claim: the policy package
+    may read ``request.jwt.claim.sub`` (the ``auth.uid()`` shim does),
+    but only the request factory's ``after_begin`` ever sets it — always
+    together with ``SET LOCAL ROLE authenticated``.
+
+    Behaviour: the factories follow a configured URL, SQLite
+    connections made through them enforce foreign keys, a request
+    session works with and without a subject on any dialect, and a
+    subject that is not a ``uuid.UUID`` is refused rather than parsed.
+    """
+    from app.core import database
+
+    app_root = BACKEND / "app"
+
+    # only database.py touches sessionmaker, and it builds exactly the
+    # two factories the contract names — no third can appear silently
+    referencing = [
+        str(path.relative_to(BACKEND))
+        for path in sorted(app_root.rglob("*.py"))
+        if _references_name(path.read_text(encoding="utf-8"), "sessionmaker")
+    ]
+    assert referencing == ["app/core/database.py"], (
+        f"modules naming sessionmaker outside database.py: {referencing}"
+    )
+    source = (app_root / "core" / "database.py").read_text(encoding="utf-8")
+    factories = _sessionmaker_constructions(source)
+    assert sorted(factories) == ["RequestSessionLocal", "SessionLocal"], (
+        "database.py must construct exactly the two factories, got:"
+        f" {dict(factories)}"
+    )
+    assert not _create_engine_calls_outside_functions(source), (
+        "database.py builds an engine at module level: no connection and"
+        " no settings read may happen at import time"
+    )
+
+    # the subject claim is named in exactly two modules: the writer and
+    # the documented reader (the shim). The write — set_config — exists
+    # in database.py alone
+    naming_claim = sorted(
+        str(path.relative_to(BACKEND))
+        for path in sorted(app_root.rglob("*.py"))
+        if "request.jwt.claim.sub" in path.read_text(encoding="utf-8")
+    )
+    assert naming_claim == [
+        "app/core/database.py", "app/core/rls/foundation.py"
+    ], f"unexpected modules naming the subject claim: {naming_claim}"
+    for path in sorted(app_root.rglob("*.py")):
+        module_source = path.read_text(encoding="utf-8")
+        if "set_config" in module_source:
+            assert str(path.relative_to(BACKEND)) == "app/core/database.py", (
+                f"{path.relative_to(BACKEND)} writes a session claim:"
+                " only the request factory may"
+            )
+    assert "set_config" in source
+    assert "SET LOCAL ROLE authenticated" in source
+
+    # behaviour: the factories follow a configured URL, offline, on any
+    # dialect; the SQLite connect hook enforces foreign keys
+    from app.models import Base, Organisation
+
+    try:
+        database.configure_database(f"sqlite:///{tmp_path / 'ac2_test.db'}")
+        Base.metadata.create_all(database.get_engine())
+        with database.get_engine().connect() as connection:
+            assert connection.execute(
+                text("PRAGMA foreign_keys")).scalar() == 1
+        with database.SessionLocal() as session:
+            session.add(Organisation(name="Alpha", slug=f"a{uuid.uuid4().hex}"))
+            session.commit()
+        with database.SessionLocal() as session:
+            assert session.scalars(select(Organisation)).one().name == "Alpha"
+
+        subject = uuid.uuid4()
+        with database.open_request_session(subject) as session:
+            assert session.scalars(select(Organisation)).one().name == "Alpha"
+        with database.open_request_session(None) as session:
+            assert session.scalars(select(Organisation)).one().name == "Alpha"
+        # a subject that is not a UUID is refused, never parsed: identity
+        # comes from the verified token (WO-05), not from a string
+        for bad_subject in (str(subject), 42):
+            with pytest.raises(TypeError), database.open_request_session(
+                    bad_subject  # type: ignore[arg-type]
+            ):
+                pass
+    finally:
+        # whatever happened, the process points back at the suite's own
+        # guarded database for every later test
+        database.reset_engine()
+        database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+
+    # settings-only configuration: PORTAL_DATABASE_URL in the process
+    # environment (which the bootstrap wrote from the suite's guarded
+    # URL) and no configure_database call at all — both factories must
+    # still run a real query, resolving the engine lazily on first use.
+    # The request factory's transaction opens with SET LOCAL ROLE
+    # authenticated, a role the migrations provision — and this test
+    # runs before any of them in file order, so on the Postgres leg,
+    # where the CI service container starts from an empty database,
+    # the half of the proof that needs the role runs only after the
+    # database is migrated. The service factory's query needs no role
+    # and no table and stays independent of migration state.
+    database.reset_engine()
+    try:
+        with database.SessionLocal() as service_session:
+            assert service_session.execute(
+                text("SELECT 1")).scalar() == 1
+        if the_bootstrap.IS_POSTGRES:
+            command.upgrade(
+                _alembic_config(the_bootstrap.TEST_DATABASE_URL), "head")
+        with database.open_request_session(None) as request_session:
+            assert request_session.execute(
+                text("SELECT 1")).scalar() == 1
+    finally:
+        database.reset_engine()
+        database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+
+    # a subject stuffed straight into session.info — bypassing the
+    # binding helper — is refused with TypeError before any SQL runs,
+    # on every dialect, not turned into a half-open transaction
+    unbound_subject = database.RequestSessionLocal()
+    unbound_subject.info["rls_sub"] = "not-a-uuid"
+    try:
+        with pytest.raises(TypeError):
+            unbound_subject.execute(text("SELECT 1"))
+    finally:
+        unbound_subject.rollback()
+        unbound_subject.close()
+
+
+# The documented write roles per table (ARCHITECTURE.md §4): audit_events
+# is the append-only exception — every organisation member inserts and
+# reads, no role updates or deletes.
+_ORG_WRITE_ROLES: dict[str, tuple[str, ...]] = {
+    "organisations": ("owner", "admin"),
+    "org_members": ("owner", "admin"),
+    "clients": ("owner", "admin", "analyst"),
+    "projects": ("owner", "admin", "analyst"),
+    "project_members": ("owner", "admin", "analyst"),
+}
+_ALL_ORG_ROLES = ("owner", "admin", "analyst", "viewer")
+# Every table privilege PostgreSQL grants; the member-policy module may
+# name a subset of the four DML ones and nothing else.
+_ALL_TABLE_PRIVILEGES = (
+    "SELECT", "INSERT", "UPDATE", "DELETE",
+    "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN",
+)
+# What authenticated holds on each tenant table once any revision that
+# calls apply_rls has run: every table-creating migration applies the
+# whole package — the registry is global — so the upgrade path carries
+# exactly this matrix at every step. The fail-closed state (nothing at
+# all) is what 0002's downgrade leaves, and the downgrade-path block of
+# test_ac_6_postgres proves it does.
+# The five tables authenticated may write; audit_events, the sixth, is
+# append-only.
+_DML_TABLES = (
+    "organisations", "org_members", "clients", "projects",
+    "project_members",
+)
+_ALLOWED_AUTHENTICATED_DML: dict[str, str] = dict.fromkeys(
+    _DML_TABLES, "SELECT, INSERT, UPDATE, DELETE"
+) | {"audit_events": "SELECT, INSERT"}
+
+
+def _roles_in(expression: str) -> frozenset[str]:
+    """Return which organisation-role literals an expression names.
+
+    Args:
+        expression: A policy USING or WITH CHECK expression.
+
+    Returns:
+        The set of role names the expression mentions as literals.
+    """
+    return frozenset(
+        role for role in _ALL_ORG_ROLES if f"'{role}'" in expression
+    )
+
+
+def test_ac_3() -> None:
+    """AC-3: one member-policy module, exact grants, documented policies.
+
+    The registry gains exactly one line and the foundation module keeps
+    fail-closed ownership. Every tenant table carries the
+    organisation-member SELECT policy and its documented write policies
+    (owner/admin for the organisation tables, owner/admin/analyst for
+    the working tables, member insert-and-read for the append-only
+    audit table); ``projects`` additionally carries the project-member
+    SELECT — both organisation and project columns pinned — and no
+    other table carries any project-member policy. Every policy targets
+    ``authenticated``, nothing is granted to ``anon``, and no grant
+    names ``ALL``, ``TRUNCATE``, ``REFERENCES``, ``TRIGGER`` or
+    ``MAINTAIN``.
+    """
+    from app.core import rls
+    from app.core.rls import foundation, member_policies
+    from app.models import Base
+
+    # the registry: one new line, foundation still the fail-closed owner
+    assert member_policies in rls.RLS_MODULES, (
+        "the member-policy module is not registered in RLS_MODULES"
+    )
+    assert rls.RLS_MODULES[0] is foundation, (
+        "the foundation module must stay first: fail_closed_statements"
+        " routes to the module that owns the table"
+    )
+    assert set(member_policies.TABLES) == set(foundation.TABLES), (
+        "the member module attaches to the foundation tables and to"
+        " nothing else"
+    )
+    assert rls.declared_tables() == set(Base.metadata.tables), (
+        "the registry's declared tables must still cover the metadata"
+    )
+    for name in sorted(foundation.TABLES):
+        assert rls.fail_closed_statements(name) == (
+            foundation.table_statements(name)
+        ), f"fail-closed routing changed for {name}"
+
+    # the grants: exact DML per table, append-only for audit events
+    expected_grants = dict.fromkeys(_ORG_WRITE_ROLES, "SELECT, INSERT, UPDATE, DELETE")
+    expected_grants["audit_events"] = "SELECT, INSERT"
+    assert expected_grants == member_policies.DML_GRANTS
+    for grant in member_policies.DML_GRANTS.values():
+        for forbidden in ("ALL", "TRUNCATE", "REFERENCES", "TRIGGER",
+                          "MAINTAIN"):
+            assert forbidden not in grant, grant
+
+    # the policies per table, as documented
+    for table in sorted(foundation.TABLES):
+        specs = member_policies.POLICIES[table]
+        names = [spec.name for spec in specs]
+        assert len(names) == len(set(names)), (
+            f"duplicate policy names on {table}: {names}"
+        )
+        by_command: dict[str, list[member_policies.PolicySpec]] = {}
+        for spec in specs:
+            by_command.setdefault(spec.command, []).append(spec)
+            assert spec.using is not None or spec.with_check is not None, (
+                f"{spec.name} has neither USING nor WITH CHECK"
+            )
+            if spec.command == "SELECT" or spec.command == "DELETE":
+                assert spec.using is not None and spec.with_check is None, (
+                    f"{spec.name}: {spec.command} takes USING only"
+                )
+            if spec.command == "INSERT":
+                assert spec.with_check is not None and spec.using is None, (
+                    f"{spec.name}: INSERT takes WITH CHECK only"
+                )
+            if spec.command == "UPDATE":
+                assert spec.using is not None and spec.with_check is not None, (
+                    f"{spec.name}: UPDATE takes both USING and WITH CHECK"
+                )
+
+        # the organisation-member SELECT policy, keyed on the tenant root
+        # column: organisations.id, everything else organisation_id
+        key = "id" if table == "organisations" else "organisation_id"
+        member_selects = [
+            spec for spec in by_command["SELECT"]
+            if "portal_rls.active_org_role" in (spec.using or "")
+        ]
+        assert len(member_selects) == 1, (
+            f"{table} needs exactly one organisation-member SELECT policy"
+        )
+        assert re.search(rf"\b{key}\b", member_selects[0].using or ""), (
+            f"{table}'s member policy is not keyed on {key}:"
+            f" {member_selects[0].using}"
+        )
+
+        if table == "audit_events":
+            # append-only: members insert and read, nobody updates or
+            # deletes (no policy, and no privilege either)
+            assert sorted(by_command) == ["INSERT", "SELECT"], (
+                f"audit_events policies: {sorted(by_command)}"
+            )
+            for spec in specs:
+                expression = spec.using or spec.with_check or ""
+                assert "portal_rls.active_org_role" in expression
+        else:
+            assert sorted(by_command) == [
+                "DELETE", "INSERT", "SELECT", "UPDATE"
+            ], f"{table} policy commands: {sorted(by_command)}"
+            for write_command in ("INSERT", "UPDATE", "DELETE"):
+                for spec in by_command[write_command]:
+                    expression = spec.using or spec.with_check or ""
+                    assert _roles_in(expression) == set(
+                        _ORG_WRITE_ROLES[table]
+                    ), (
+                        f"{spec.name} grants {sorted(_roles_in(expression))},"
+                        f" documented is {_ORG_WRITE_ROLES[table]}"
+                    )
+
+        # the project-member policy: projects only, both columns pinned
+        project_member_policies = [
+            spec for spec in specs
+            if "is_active_project_member" in (spec.using or "")
+            or "is_active_project_member" in (spec.with_check or "")
+        ]
+        if table == "projects":
+            assert len(project_member_policies) == 1, (
+                "projects needs exactly one project-member SELECT policy"
+            )
+            policy = project_member_policies[0]
+            assert policy.command == "SELECT"
+            assert re.search(r"\borganisation_id\b", policy.using or ""), (
+                "the project-member policy must pin organisation_id:"
+                f" {policy.using}"
+            )
+            assert re.search(r"\bid\b", policy.using or ""), (
+                "the project-member policy must pin the project id:"
+                f" {policy.using}"
+            )
+        else:
+            assert not project_member_policies, (
+                f"{table} carries a project-member policy: only projects"
+                " may (every other table is deny-all for clients)"
+            )
+
+    # every rendered statement addresses authenticated only; anon and
+    # PUBLIC appear in REVOKEs alone, and no schema USAGE reaches anon
+    emitted: list[str] = list(member_policies.HELPER_FUNCTIONS)
+    emitted += list(member_policies.helper_privilege_statements())
+    for table in sorted(foundation.TABLES):
+        emitted += list(member_policies.table_statements(table))
+        emitted += list(member_policies.grant_statements(table))
+        emitted += list(member_policies.policy_statements(table))
+    assert any(
+        "GRANT USAGE ON SCHEMA portal_rls TO authenticated" in statement
+        for statement in emitted
+    ), "authenticated is never let into the private schema"
+    assert any(
+        "GRANT USAGE ON SCHEMA public TO authenticated" in statement
+        for statement in emitted
+    ), (
+        "authenticated is never let into the public schema: a public"
+        " schema recreated by hand carries no initdb USAGE grant"
+    )
+    for statement in emitted:
+        for line in statement.splitlines():
+            if "anon" in line or "PUBLIC" in line:
+                assert line.lstrip().upper().startswith("REVOKE"), (
+                    f"a statement hands anon or PUBLIC something: {line!r}"
+                )
+        if "CREATE POLICY" in statement:
+            assert " TO authenticated" in statement, statement
+    # the helpers: definer functions, empty search_path, qualified names
+    for definition in member_policies.HELPER_FUNCTIONS:
+        assert "SECURITY DEFINER" in definition
+        assert "SET search_path = ''" in definition
+        assert "public." in definition
+        assert "STABLE" in definition
+
+
+def _rows(url: str, statement: str, **params: object) -> list[tuple]:
+    """Run one statement and return every row it yields.
+
+    Args:
+        url: The database to query.
+        statement: The SQL to run.
+        params: Bound parameters for the statement.
+
+    Returns:
+        All rows, as tuples.
+    """
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            return list(connection.execute(text(statement), params))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.skipif(
+    not the_bootstrap.IS_POSTGRES,
+    reason="the live policy proof needs the Postgres leg",
+)
+def test_ac_3_postgres() -> None:
+    """AC-3 live: the applied package matches the documented matrix.
+
+    After ``upgrade head`` the catalog holds exactly the declared
+    policies, every one ``TO authenticated``; the privilege matrix is
+    exact for both client roles — ``anon`` holds nothing anywhere;
+    ``authenticated`` enters ``portal_rls`` and executes its helpers
+    while ``anon`` cannot; and the helpers are ``SECURITY DEFINER``
+    functions with an empty ``search_path`` owned by a role that
+    bypasses row-level security, the precondition that keeps them from
+    recursing through the policies that call them.
+    """
+    from app.core import database
+    from app.core.rls import member_policies
+
+    url = the_bootstrap.TEST_DATABASE_URL
+    database.configure_database(url)
+    command.upgrade(_alembic_config(url), "head")
+
+    # exactly the declared policies, on exactly the declared tables,
+    # every one TO authenticated
+    by_table: dict[str, dict[str, tuple[str, frozenset[str]]]] = {}
+    for tablename, policyname, cmd, roles in _rows(
+        url,
+        "SELECT tablename, policyname, cmd, roles"
+        " FROM pg_policies WHERE schemaname = 'public'",
+    ):
+        by_table.setdefault(tablename, {})[policyname] = (
+            cmd, frozenset(roles)
+        )
+    assert set(by_table) == set(member_policies.TABLES), (
+        f"policies on unexpected tables: {set(by_table) ^ set(member_policies.TABLES)}"
+    )
+    for table, specs in member_policies.POLICIES.items():
+        expected = {
+            spec.name: (spec.command, frozenset({"authenticated"}))
+            for spec in specs
+        }
+        assert by_table[table] == expected, (
+            f"{table}: applied policies differ from the declaration"
+        )
+
+    # the privilege matrix, exact in both directions
+    for table in sorted(member_policies.TABLES):
+        allowed = set(member_policies.DML_GRANTS[table].split(", "))
+        for role in ("anon", "authenticated"):
+            for privilege in _ALL_TABLE_PRIVILEGES:
+                holds = _scalar(
+                    url,
+                    "SELECT has_table_privilege(:role, :table, :privilege)",
+                    role=role, table=f"public.{table}", privilege=privilege,
+                )
+                if role == "anon":
+                    assert holds is False, (
+                        f"anon holds {privilege} on {table}"
+                    )
+                else:
+                    assert holds is (privilege in allowed), (
+                        f"authenticated on {table}: {privilege} holds"
+                        f" {holds}, documented {sorted(allowed)}"
+                    )
+
+    # the private schema: authenticated walks in, anon does not, and
+    # neither role executes the other's helpers
+    assert _scalar(
+        url, "SELECT has_schema_privilege('authenticated', 'portal_rls',"
+             " 'USAGE')"
+    ) is True
+    assert _scalar(
+        url, "SELECT has_schema_privilege('anon', 'portal_rls', 'USAGE')"
+    ) is False
+    for signature in (
+        "portal_rls.active_org_role(uuid, uuid)",
+        "portal_rls.is_active_project_member(uuid, uuid, uuid)",
+    ):
+        assert _scalar(
+            url, "SELECT has_function_privilege('authenticated', :f,"
+                 " 'EXECUTE')", f=signature,
+        ) is True
+        assert _scalar(
+            url, "SELECT has_function_privilege('anon', :f, 'EXECUTE')",
+            f=signature,
+        ) is False
+
+    # Alembic's own bookkeeping table: forced under row-level security
+    # with no policy at all, and no client role holds any privilege on
+    # it — a hand-granted privilege (the Supabase default-privilege
+    # situation) is levelled by apply_rls itself
+    from app.core.rls import apply_rls
+
+    for role in ("anon", "authenticated"):
+        for privilege in _ALL_TABLE_PRIVILEGES:
+            assert _scalar(
+                url, "SELECT has_table_privilege(:role, :table, :privilege)",
+                role=role, table="public.alembic_version",
+                privilege=privilege,
+            ) is False, f"{role} holds {privilege} on alembic_version"
+    assert _rls_flags(url, "alembic_version") == (True, True), (
+        "alembic_version is not enabled and forced under row-level"
+        " security"
+    )
+    levelling = create_engine(url)
+    try:
+        with levelling.begin() as connection:
+            connection.execute(text(
+                "GRANT SELECT, TRUNCATE ON TABLE public.alembic_version"
+                " TO authenticated"))
+            apply_rls(connection)
+        with levelling.connect() as connection:
+            for privilege in _ALL_TABLE_PRIVILEGES:
+                holds = connection.execute(
+                    text("SELECT has_table_privilege("
+                         "'authenticated', :table, :privilege)"),
+                    {"table": "public.alembic_version",
+                     "privilege": privilege},
+                ).scalar_one()
+                assert holds is False, (
+                    f"apply_rls left authenticated with {privilege}"
+                    " on alembic_version"
+                )
+    finally:
+        levelling.dispose()
+
+    # the helpers themselves: definer, empty search_path, owned by a
+    # role that bypasses row-level security (the no-recursion
+    # precondition under FORCE ROW LEVEL SECURITY)
+    helper_rows = _rows(
+        url,
+        "SELECT p.proname, p.prosecdef, p.proconfig,"
+        " pg_get_userbyid(p.proowner), r.rolbypassrls"
+        " FROM pg_proc p"
+        " JOIN pg_roles r"
+        "   ON r.rolname = pg_get_userbyid(p.proowner)"
+        " WHERE p.pronamespace = 'portal_rls'::regnamespace",
+    )
+    assert {row[0] for row in helper_rows} == {
+        "active_org_role", "is_active_project_member"
+    }, "the private schema holds unexpected functions"
+    for proname, prosecdef, proconfig, _owner, bypass in helper_rows:
+        assert prosecdef is True, f"{proname} is not SECURITY DEFINER"
+        assert any(
+            item.startswith("search_path=") for item in (proconfig or [])
+        ), f"{proname} pins no search_path"
+        assert bypass is True, (
+            f"{proname}'s owner does not bypass row-level security:"
+            " its membership reads would recurse through the policies"
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class _TwoOrgWorld:
+    """Every id the two-organisation RLS trap tests seed."""
+
+    org_a: uuid.UUID
+    org_b: uuid.UUID
+    owner_a: uuid.UUID
+    admin_a: uuid.UUID
+    analyst_a: uuid.UUID
+    viewer_a: uuid.UUID
+    suspended_a: uuid.UUID
+    owner_b: uuid.UUID
+    client_a: uuid.UUID
+    client_b: uuid.UUID
+    project_a1: uuid.UUID
+    project_a2: uuid.UUID
+    project_b1: uuid.UUID
+    client_user_a1: uuid.UUID
+    suspended_client_a1: uuid.UUID
+    client_user_b1: uuid.UUID
+
+
+def _seed_two_org_world() -> _TwoOrgWorld:
+    """Seed two organisations through the service factory.
+
+    Flushed one dependency level at a time — the models intentionally
+    carry no ORM relationships, so the unit of work orders nothing
+    across tables — and committed, so the rows are visible to the
+    request sessions the trap tests open against them.
+
+    Returns:
+        The seeded world's ids.
+    """
+    from app.core import database
+    from app.models import (
+        AuditEvent,
+        Client,
+        Organisation,
+        OrgMember,
+        Project,
+        ProjectMember,
+    )
+
+    world = _TwoOrgWorld(
+        org_a=uuid.uuid4(), org_b=uuid.uuid4(),
+        owner_a=uuid.uuid4(), admin_a=uuid.uuid4(),
+        analyst_a=uuid.uuid4(), viewer_a=uuid.uuid4(),
+        suspended_a=uuid.uuid4(), owner_b=uuid.uuid4(),
+        client_a=uuid.uuid4(), client_b=uuid.uuid4(),
+        project_a1=uuid.uuid4(), project_a2=uuid.uuid4(),
+        project_b1=uuid.uuid4(),
+        client_user_a1=uuid.uuid4(), suspended_client_a1=uuid.uuid4(),
+        client_user_b1=uuid.uuid4(),
+    )
+    with database.SessionLocal() as session:
+        session.add(Organisation(
+            id=world.org_a, name="Alpha", slug=f"alpha-{uuid.uuid4().hex}"))
+        session.add(Organisation(
+            id=world.org_b, name="Beta", slug=f"beta-{uuid.uuid4().hex}"))
+        session.flush()
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            user_id=world.owner_a, role="owner"))
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            user_id=world.admin_a, role="admin"))
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            user_id=world.analyst_a, role="analyst"))
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            user_id=world.viewer_a, role="viewer"))
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            user_id=world.suspended_a, role="viewer", status="suspended"))
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.org_b,
+            user_id=world.owner_b, role="owner"))
+        session.add(Client(
+            id=world.client_a, organisation_id=world.org_a,
+            name="Alpha client"))
+        session.add(Client(
+            id=world.client_b, organisation_id=world.org_b,
+            name="Beta client"))
+        session.flush()
+        session.add(Project(
+            id=world.project_a1, organisation_id=world.org_a,
+            client_id=world.client_a, title="Alpha one"))
+        session.add(Project(
+            id=world.project_a2, organisation_id=world.org_a,
+            client_id=world.client_a, title="Alpha two"))
+        session.add(Project(
+            id=world.project_b1, organisation_id=world.org_b,
+            client_id=world.client_b, title="Beta one"))
+        session.flush()
+        session.add(ProjectMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            project_id=world.project_a1, user_id=world.client_user_a1))
+        session.add(ProjectMember(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            project_id=world.project_a1, user_id=world.suspended_client_a1,
+            status="suspended"))
+        session.add(ProjectMember(
+            id=uuid.uuid4(), organisation_id=world.org_b,
+            project_id=world.project_b1, user_id=world.client_user_b1))
+        session.flush()
+        session.add(AuditEvent(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            project_id=world.project_a1, actor_user_id=world.owner_a,
+            action="trap.alpha.project", object_type="project",
+            object_id=str(world.project_a1)))
+        session.add(AuditEvent(
+            id=uuid.uuid4(), organisation_id=world.org_a, project_id=None,
+            actor_user_id=world.owner_a, action="trap.alpha.org",
+            object_type="organisation", object_id=str(world.org_a)))
+        session.add(AuditEvent(
+            id=uuid.uuid4(), organisation_id=world.org_b,
+            project_id=world.project_b1, actor_user_id=world.owner_b,
+            action="trap.beta.project", object_type="project",
+            object_id=str(world.project_b1)))
+        session.commit()
+    return world
+
+
+def _purge_two_org_world(world: _TwoOrgWorld) -> None:
+    """Delete everything the world seeded, and prove nothing remains.
+
+    Args:
+        world: The ids returned by ``_seed_two_org_world``.
+    """
+    from app.core import database
+
+    with database.SessionLocal() as session:
+        session.execute(text(
+            "DELETE FROM public.audit_events"
+            " WHERE organisation_id IN (:a, :b)"),
+            {"a": world.org_a, "b": world.org_b})
+        session.execute(text(
+            "DELETE FROM public.project_members"
+            " WHERE organisation_id IN (:a, :b)"),
+            {"a": world.org_a, "b": world.org_b})
+        session.execute(text(
+            "DELETE FROM public.projects"
+            " WHERE organisation_id IN (:a, :b)"),
+            {"a": world.org_a, "b": world.org_b})
+        session.execute(text(
+            "DELETE FROM public.clients"
+            " WHERE organisation_id IN (:a, :b)"),
+            {"a": world.org_a, "b": world.org_b})
+        session.execute(text(
+            "DELETE FROM public.org_members"
+            " WHERE organisation_id IN (:a, :b)"),
+            {"a": world.org_a, "b": world.org_b})
+        session.execute(text(
+            "DELETE FROM public.organisations WHERE id IN (:a, :b)"),
+            {"a": world.org_a, "b": world.org_b})
+        session.commit()
+        # the shared leg database ends empty, not merely our rows gone
+        for table in sorted(TENANT_TABLES):
+            remaining = session.execute(text(
+                f'SELECT count(*) FROM public."{table}"')).scalar_one()
+            assert remaining == 0, (
+                f"{table} still holds {remaining} row(s) after cleanup"
+            )
+
+
+def _upgrade_shared_database() -> None:
+    """Point the process at the suite's database and migrate to head.
+
+    The trap tests must prove today's policy source, not a warm
+    database's memory of an older one: ``upgrade head`` is a no-op once
+    the database is at head, so a policy edited out of the module would
+    live on in the catalog. The member layer is therefore re-synced —
+    dropped and re-applied, both idempotent — which leaves a correct
+    database unchanged and a drifted one exactly like the source.
+    """
+    from app.core import database
+    from app.core.rls import apply_rls, member_policies
+
+    database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+    command.upgrade(
+        _alembic_config(the_bootstrap.TEST_DATABASE_URL), "head")
+    engine = database.get_engine()
+    with engine.begin() as connection:
+        member_policies.remove(connection)
+        apply_rls(connection)
+
+
+@pytest.mark.skipif(
+    not the_bootstrap.IS_POSTGRES,
+    reason="the row-level-security trap tests are Postgres-only by"
+           " design (ARCHITECTURE.md §13)",
+)
+def test_ac_4() -> None:
+    """AC-4: every unscoped SELECT through the request factory is trapped.
+
+    Two organisations seeded through the service factory; an unscoped
+    ``SELECT`` on every tenant table through ``RequestSessionLocal``
+    returns only the principal's organisation's rows — and zero rows
+    everywhere without a principal, for a suspended member, or for an
+    unknown subject. The same session keeps its role and subject in a
+    second transaction, and a stale session-level claim planted on a
+    pooled connection is overridden by the in-transaction one.
+    """
+    from app.core import database
+    from app.models import (
+        AuditEvent,
+        Client,
+        Organisation,
+        OrgMember,
+        Project,
+        ProjectMember,
+    )
+
+    _upgrade_shared_database()
+    world = _seed_two_org_world()
+    try:
+        # the organisation member sees their organisation, and only it,
+        # on every table without one WHERE clause
+        with database.open_request_session(world.owner_a) as session:
+            assert {row.id for row in session.scalars(
+                select(Organisation)).all()} == {world.org_a}
+            assert {row.user_id for row in session.scalars(
+                select(OrgMember)).all()} == {
+                world.owner_a, world.admin_a, world.analyst_a,
+                world.viewer_a, world.suspended_a,
+            }
+            assert {row.id for row in session.scalars(
+                select(Client)).all()} == {world.client_a}
+            assert {row.id for row in session.scalars(
+                select(Project)).all()} == {
+                world.project_a1, world.project_a2,
+            }
+            assert {row.user_id for row in session.scalars(
+                select(ProjectMember)).all()} == {
+                world.client_user_a1, world.suspended_client_a1,
+            }
+            assert {row.action for row in session.scalars(
+                select(AuditEvent)).all()} == {
+                "trap.alpha.project", "trap.alpha.org",
+            }
+
+        # no principal, a suspended member, an unknown subject: zero
+        # rows on every table, every time
+        for no_one in (None, world.suspended_a, uuid.uuid4()):
+            with database.open_request_session(no_one) as session:
+                for model in (Organisation, OrgMember, Client, Project,
+                              ProjectMember, AuditEvent):
+                    assert session.scalars(select(model)).all() == [], (
+                        f"{model.__tablename__} leaked rows to {no_one!r}"
+                    )
+
+        # the identity holds for a second transaction on the same
+        # session: after_begin fires at every transaction start, not
+        # only the first
+        with database.open_request_session(world.owner_a) as session:
+            _assert_request_identity(session, world.owner_a)
+            assert {row.id for row in session.scalars(
+                select(Project)).all()} == {
+                world.project_a1, world.project_a2,
+            }
+            session.commit()
+            _assert_request_identity(session, world.owner_a)
+            assert {row.id for row in session.scalars(
+                select(Project)).all()} == {
+                world.project_a1, world.project_a2,
+            }
+
+        # a stale session-level claim on a pooled connection cannot
+        # outlive the transaction that opens on it: the request factory
+        # writes the claim even when there is no subject, and the empty
+        # value defeats whatever the connection still carries
+        engine = database.get_engine()
+        with engine.begin() as connection:
+            connection.execute(text(
+                "SELECT set_config('request.jwt.claim.sub', :claim, false)"),
+                {"claim": str(world.owner_a)})
+        try:
+            with database.open_request_session(None) as session:
+                for model in (Organisation, OrgMember, Client, Project,
+                              ProjectMember, AuditEvent):
+                    assert session.scalars(select(model)).all() == [], (
+                        f"{model.__tablename__} leaked rows to a stale"
+                        " session-level claim"
+                    )
+        finally:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "SELECT set_config("
+                    " 'request.jwt.claim.sub', '', false)"))
+    finally:
+        _purge_two_org_world(world)
+
+
+def _assert_request_identity(session: Session, subject: uuid.UUID) -> None:
+    """Assert the session's transaction runs as authenticated, as *subject*.
+
+    Args:
+        session: A request session inside an open transaction.
+        subject: The subject the transaction must carry.
+    """
+    role, claim = session.execute(text(
+        "SELECT current_user,"
+        " current_setting('request.jwt.claim.sub', true)"
+    )).one()
+    assert role == "authenticated", (
+        f"the request transaction runs as {role!r}, not 'authenticated'"
+    )
+    assert claim == str(subject), (
+        f"the request transaction carries claim {claim!r}, not the"
+        f" verified subject {subject}"
+    )
+
+
+def _request_session(subject: uuid.UUID | None) -> Session:
+    """Open a raw request session bound to *subject*.
+
+    Args:
+        subject: The subject to bind, or ``None``.
+
+    Returns:
+        An uncommitted session the caller rolls back and closes.
+    """
+    from app.core import database
+
+    return database.bind_request_subject(
+        database.RequestSessionLocal(), subject)
+
+
+def _is_privilege_violation(error: DBAPIError) -> bool:
+    """Return whether *error* is a refused statement, not a wrong one.
+
+    Args:
+        error: The database error a refused statement raised.
+
+    Returns:
+        True for SQLSTATE 42501 — a privilege refusal or a row-level
+        security violation — and for the messages those produce on this
+        stack.
+    """
+    original = str(error.orig).lower()
+    return (
+        getattr(error.orig, "sqlstate", None) == "42501"
+        or "row-level security" in original
+        or "permission denied" in original
+    )
+
+
+def _refused(subject: uuid.UUID, action: Callable[[Session], object]) -> None:
+    """Run one write *action* as *subject* and require it be refused.
+
+    Args:
+        subject: The principal to act as.
+        action: A callable taking the session and issuing the write;
+            whatever it stages is flushed, so an ``add`` alone is still
+            an executed statement.
+    """
+    session = _request_session(subject)
+    try:
+        action(session)
+        session.flush()
+    except DBAPIError as error:
+        assert _is_privilege_violation(error), (
+            f"the write failed for the wrong reason: {error.orig}"
+        )
+    else:
+        raise AssertionError(
+            "the write was accepted for a principal it must be refused"
+        )
+    finally:
+        session.rollback()
+        session.close()
+
+
+def _touches_no_rows(
+        subject: uuid.UUID, statement: str, params: dict[str, object]) -> None:
+    """Run one write as *subject* and require it change nothing.
+
+    Args:
+        subject: The principal to act as.
+        statement: The UPDATE or DELETE to run.
+        params: Bound parameters for the statement.
+    """
+    session = _request_session(subject)
+    try:
+        result = session.execute(text(statement), params)
+        assert result.rowcount == 0, (
+            f"the write touched {result.rowcount} row(s) it must not see"
+        )
+    finally:
+        session.rollback()
+        session.close()
+
+
+@pytest.mark.skipif(
+    not the_bootstrap.IS_POSTGRES,
+    reason="the role-isolation proof needs the Postgres leg",
+)
+def test_ac_5() -> None:
+    """AC-5: role isolation — project members, organisation roles, append-only.
+
+    An active project member sees exactly their project and nothing
+    else anywhere, and every write is refused across all six tables; a
+    suspended project member sees nothing, not even the project.
+    Organisation members — owner, admin, analyst, viewer — see their
+    whole organisation and no row of another, and a row carrying
+    another organisation's id cannot be written: ``WITH CHECK`` refuses
+    it. A viewer reads everything and writes nothing but audit events;
+    an analyst writes the working tables but not the organisation ones;
+    and the audit trail is append-only for every role, ``owner``
+    included — update, delete and truncate are all refused.
+    """
+    from app.core import database
+    from app.models import (
+        AuditEvent,
+        Client,
+        Organisation,
+        OrgMember,
+        Project,
+        ProjectMember,
+    )
+
+    _upgrade_shared_database()
+    world = _seed_two_org_world()
+    try:
+        # --- a client: their project, and nothing else ---------------
+        with database.open_request_session(world.client_user_a1) as session:
+            assert {row.id for row in session.scalars(
+                select(Project)).all()} == {world.project_a1}
+            for model in (Organisation, OrgMember, Client, ProjectMember,
+                          AuditEvent):
+                assert session.scalars(select(model)).all() == [], (
+                    f"a project member read {model.__tablename__}"
+                )
+            # never the sibling project of the same organisation, and
+            # never another organisation's, not even by known id
+            assert session.get(Project, world.project_a2) is None
+            assert session.get(Project, world.project_b1) is None
+
+        # every write is refused across all six tables: the five DML
+        # tables through row-level security, audit_events update and
+        # delete through the missing privilege — and truncate, which no
+        # policy could stop, through the missing privilege too
+        _refused(world.client_user_a1, lambda session: session.add(
+            Organisation(id=uuid.uuid4(), name="X", slug="x")))
+        _refused(world.client_user_a1, lambda session: session.add(
+            OrgMember(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                user_id=world.client_user_a1, role="viewer")))
+        _refused(world.client_user_a1, lambda session: session.add(
+            Client(
+                id=uuid.uuid4(), organisation_id=world.org_a, name="X")))
+        _refused(world.client_user_a1, lambda session: session.add(
+            Project(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                client_id=world.client_a, title="X")))
+        _refused(world.client_user_a1, lambda session: session.add(
+            ProjectMember(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                project_id=world.project_a1, user_id=world.client_user_a1)))
+        _refused(world.client_user_a1, lambda session: session.add(
+            AuditEvent(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                action="x", object_type="project")))
+        for statement, params in (
+            ("UPDATE public.organisations SET name = 'X' WHERE id = :i",
+             {"i": world.org_a}),
+            ("UPDATE public.org_members SET role = 'admin'"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+            ("UPDATE public.clients SET name = 'X'"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+            ("UPDATE public.projects SET title = 'X'"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+            ("UPDATE public.project_members SET role = 'admin'"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+            ("DELETE FROM public.organisations WHERE id = :i",
+             {"i": world.org_a}),
+            ("DELETE FROM public.org_members WHERE organisation_id = :o",
+             {"o": world.org_a}),
+            ("DELETE FROM public.clients WHERE organisation_id = :o",
+             {"o": world.org_a}),
+            ("DELETE FROM public.projects WHERE organisation_id = :o",
+             {"o": world.org_a}),
+            ("DELETE FROM public.project_members"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+        ):
+            _touches_no_rows(world.client_user_a1, statement, params)
+        for statement in (
+            "UPDATE public.audit_events SET action = 'x'",
+            "DELETE FROM public.audit_events",
+            "TRUNCATE public.audit_events",
+        ):
+            _refused(world.client_user_a1, lambda session, s=statement:
+                     session.execute(text(s)))
+
+        # a suspended project member sees nothing, not even the project
+        with database.open_request_session(world.suspended_client_a1) as session:
+            assert session.scalars(select(Project)).all() == []
+
+        # --- organisation members: the whole organisation ------------
+        for subject in (world.owner_a, world.admin_a, world.analyst_a,
+                        world.viewer_a):
+            with database.open_request_session(subject) as session:
+                assert {row.id for row in session.scalars(
+                    select(Project)).all()} == {
+                    world.project_a1, world.project_a2,
+                }
+                assert {row.id for row in session.scalars(
+                    select(Organisation)).all()} == {world.org_a}
+                assert session.scalars(select(AuditEvent)).all() != []
+
+        # a row carrying another organisation's id cannot be written:
+        # WITH CHECK refuses the insert, and the re-tenanted update
+        _refused(world.owner_a, lambda session: session.add(
+            Client(
+                id=uuid.uuid4(), organisation_id=world.org_b, name="X")))
+        _refused(world.owner_a, lambda session: session.add(
+            Project(
+                id=uuid.uuid4(), organisation_id=world.org_b,
+                client_id=world.client_b, title="X")))
+        _refused(world.owner_a, lambda session: session.add(
+            AuditEvent(
+                id=uuid.uuid4(), organisation_id=world.org_b,
+                action="x", object_type="project")))
+        _refused(world.owner_a, lambda session: session.execute(text(
+            "UPDATE public.projects SET organisation_id = :b"
+            " WHERE id = :i"),
+            {"b": world.org_b, "i": world.project_a1}))
+        # ... and another organisation's row is invisible to a write:
+        # zero rows, silently
+        _touches_no_rows(
+            world.owner_a,
+            "UPDATE public.projects SET title = 'X' WHERE id = :i",
+            {"i": world.project_b1})
+
+        # --- a viewer reads everything and writes nothing but audit --
+        _refused(world.viewer_a, lambda session: session.add(
+            Organisation(id=uuid.uuid4(), name="X", slug="x")))
+        _refused(world.viewer_a, lambda session: session.add(
+            OrgMember(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                user_id=uuid.uuid4(), role="viewer")))
+        _refused(world.viewer_a, lambda session: session.add(
+            Client(
+                id=uuid.uuid4(), organisation_id=world.org_a, name="X")))
+        _refused(world.viewer_a, lambda session: session.add(
+            Project(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                client_id=world.client_a, title="X")))
+        _refused(world.viewer_a, lambda session: session.add(
+            ProjectMember(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                project_id=world.project_a1, user_id=uuid.uuid4())))
+        for statement, params in (
+            ("UPDATE public.organisations SET name = 'X' WHERE id = :i",
+             {"i": world.org_a}),
+            ("UPDATE public.clients SET name = 'X'"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+            ("UPDATE public.projects SET title = 'X'"
+             " WHERE organisation_id = :o", {"o": world.org_a}),
+            ("DELETE FROM public.projects WHERE organisation_id = :o",
+             {"o": world.org_a}),
+        ):
+            _touches_no_rows(world.viewer_a, statement, params)
+        # an organisation member may append to the audit trail (§4:
+        # insert and read, for every member) — and still not edit it
+        _refused(world.viewer_a, lambda session: session.execute(text(
+            "UPDATE public.audit_events SET action = 'x'")))
+        _refused(world.viewer_a, lambda session: session.execute(text(
+            "DELETE FROM public.audit_events")))
+
+        # --- an analyst writes the working tables, not the org ones --
+        _refused(world.analyst_a, lambda session: session.add(
+            OrgMember(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                user_id=uuid.uuid4(), role="viewer")))
+        _touches_no_rows(
+            world.analyst_a,
+            "UPDATE public.organisations SET name = 'X' WHERE id = :i",
+            {"i": world.org_a})
+        _touches_no_rows(
+            world.analyst_a,
+            "DELETE FROM public.org_members WHERE organisation_id = :o",
+            {"o": world.org_a})
+        session = _request_session(world.analyst_a)
+        try:
+            client = Client(
+                id=uuid.uuid4(), organisation_id=world.org_a, name="Made")
+            session.add(client)
+            session.flush()  # the INSERT passes the analyst policy
+            client.name = "Remade"
+            session.flush()  # the UPDATE passes it too
+        finally:
+            session.rollback()
+            session.close()
+
+        # --- the audit trail is append-only for every role -----------
+        for statement in (
+            "UPDATE public.audit_events SET action = 'x'",
+            "DELETE FROM public.audit_events",
+            "TRUNCATE public.audit_events",
+        ):
+            _refused(world.owner_a, lambda session, s=statement:
+                     session.execute(text(s)))
+            _refused(world.analyst_a, lambda session, s=statement:
+                     session.execute(text(s)))
+        session = _request_session(world.owner_a)
+        try:
+            session.add(AuditEvent(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                action="trap.owner.append", object_type="project",
+                object_id=str(world.project_a1)))
+            session.flush()  # a member appends; rollback keeps the db clean
+        finally:
+            session.rollback()
+            session.close()
+    finally:
+        _purge_two_org_world(world)
+
+
+# The non-superuser login role this test creates: hosted Supabase's
+# postgres shape — LOGIN, BYPASSRLS, member of authenticated, and no
+# superuser privilege anywhere.
+_SERVICE_ROLE_SHAPE = "wo04s2_service_shape"
+
+
+@pytest.mark.skipif(
+    not the_bootstrap.IS_POSTGRES,
+    reason="the non-superuser service-role proof needs the Postgres leg",
+)
+def test_service_role_shape_without_superuser() -> None:
+    """A non-superuser BYPASSRLS service role runs everything, no superuser.
+
+    Hosted Supabase's ``postgres`` is not a superuser: it holds
+    ``BYPASSRLS`` and membership in ``authenticated``. A role with
+    exactly that shape — created here, cleaned up afterwards — seeds
+    through ``SessionLocal`` (writes under ``FORCE ROW LEVEL SECURITY``
+    without superuser), runs request sessions through
+    ``RequestSessionLocal`` (``SET LOCAL ROLE authenticated`` needs the
+    membership) and reads through the ``SECURITY DEFINER`` helpers, and
+    the traps still trap: the service role sees both organisations, the
+    request sessions see one, a client sees exactly their project.
+    """
+    from app.core import database
+    from app.models import Project
+
+    _upgrade_shared_database()
+    url = the_bootstrap.TEST_DATABASE_URL
+    admin_engine = create_engine(url)
+    service_url = make_url(url).set(
+        username=_SERVICE_ROLE_SHAPE).render_as_string(hide_password=False)
+    world: _TwoOrgWorld | None = None
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles"
+                f"  WHERE rolname = '{_SERVICE_ROLE_SHAPE}') THEN"
+                f"  EXECUTE format('CREATE ROLE %I LOGIN BYPASSRLS',"
+                f"   '{_SERVICE_ROLE_SHAPE}');"
+                f" END IF; END $$"
+            ))
+            # the shape's own privileges: membership for SET ROLE, and
+            # the table DML an owner-shaped role holds (the tables
+            # themselves stay owned by the migration role; the policies
+            # never apply to it, BYPASSRLS sees to that)
+            connection.execute(text(
+                f'GRANT authenticated TO "{_SERVICE_ROLE_SHAPE}"'))
+            connection.execute(text(
+                f'GRANT USAGE ON SCHEMA public TO "{_SERVICE_ROLE_SHAPE}"'))
+            connection.execute(text(
+                f'GRANT SELECT, INSERT, UPDATE, DELETE'
+                f' ON ALL TABLES IN SCHEMA public TO "{_SERVICE_ROLE_SHAPE}"'
+            ))
+
+        database.configure_database(service_url)
+        world = _seed_two_org_world()  # SessionLocal as the service role
+        with database.SessionLocal() as session:
+            # BYPASSRLS, not superuser: every organisation's rows are
+            # visible to the service path under FORCE ROW LEVEL SECURITY
+            assert session.execute(text(
+                "SELECT count(*) FROM public.projects")).scalar_one() == 3
+            assert session.execute(text(
+                "SELECT count(*) FROM public.organisations"
+            )).scalar_one() == 2
+
+        # the request path as the same login role: SET LOCAL ROLE
+        # authenticated (the membership at work), the claim, and the
+        # policies with their SECURITY DEFINER helpers
+        with database.open_request_session(world.owner_a) as session:
+            _assert_request_identity(session, world.owner_a)
+            assert {row.id for row in session.scalars(
+                select(Project)).all()} == {
+                world.project_a1, world.project_a2,
+            }
+            role = session.execute(text(
+                "SELECT portal_rls.active_org_role(:o, :u)"),
+                {"o": world.org_a, "u": world.owner_a},
+            ).scalar_one()
+            assert role == "owner"
+
+        # and the trap still traps for the client shape
+        with database.open_request_session(world.client_user_a1) as session:
+            assert {row.id for row in session.scalars(
+                select(Project)).all()} == {world.project_a1}
+    finally:
+        database.reset_engine()
+        database.configure_database(url)
+        if world is not None:
+            _purge_two_org_world(world)
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                f'DROP OWNED BY "{_SERVICE_ROLE_SHAPE}"'))
+            connection.execute(text(
+                f'DROP ROLE IF EXISTS "{_SERVICE_ROLE_SHAPE}"'))
+        admin_engine.dispose()
+
+
 def _creates_tenant_table(source: str, tenant_tables: set[str]) -> bool:
     """Return whether a migration source calls ``op.create_table`` on a tenant table.
 
@@ -410,22 +1743,106 @@ def test_ac_6_postgres() -> None:
                     f"{table} at revision {revision.revision}:"
                     f" relrowsecurity/relforcerowsecurity = {flags}"
                 )
-                for client_role in ("anon", "authenticated"):
+                # anon holds nothing, at every step, forever
+                for privilege in _ALL_TABLE_PRIVILEGES:
+                    assert _scalar(
+                        url,
+                        "SELECT has_table_privilege("
+                        "'anon', :table, :privilege)",
+                        table=f"public.{table}", privilege=privilege,
+                    ) is False, (
+                        f"anon holds {privilege} on {table}"
+                        f" at revision {revision.revision}"
+                    )
+                # authenticated holds exactly the documented matrix at
+                # every step — never TRUNCATE, REFERENCES, TRIGGER,
+                # MAINTAIN, and never UPDATE or DELETE on audit_events.
+                # Every revision applies the same global package, so
+                # the upgrade path cannot drift below it either.
+                allowed = set(_ALLOWED_AUTHENTICATED_DML[table].split(", "))
+                for privilege in _ALL_TABLE_PRIVILEGES:
                     holds = _scalar(
                         url,
                         "SELECT has_table_privilege("
-                        f":role, 'public.{table}',"
-                        " 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')",
-                        role=client_role,
+                        "'authenticated', :table, :privilege)",
+                        table=f"public.{table}", privilege=privilege,
                     )
-                    assert holds is False, (
-                        f"{client_role} retains table privileges on"
-                        f" {table} at revision {revision.revision}"
+                    assert holds is (privilege in allowed), (
+                        f"authenticated on {table} at revision"
+                        f" {revision.revision}: {privilege} holds"
+                        f" {holds}, documented {sorted(allowed)}"
                     )
+            # Alembic's bookkeeping table, present from the first
+            # upgrade on: forced under row-level security, no policy,
+            # and no client role holding any privilege on it
+            if _rls_flags(url, "alembic_version") is not None:
+                assert _rls_flags(url, "alembic_version") == (True, True), (
+                    "alembic_version is not forced under row-level"
+                    f" security at revision {revision.revision}"
+                )
+                for role in ("anon", "authenticated"):
+                    for privilege in _ALL_TABLE_PRIVILEGES:
+                        assert _scalar(
+                            url,
+                            "SELECT has_table_privilege("
+                            ":role, :table, :privilege)",
+                            role=role, table="public.alembic_version",
+                            privilege=privilege,
+                        ) is False, (
+                            f"{role} holds {privilege} on alembic_version"
+                            f" at revision {revision.revision}"
+                        )
         assert existing == tenant_tables, (
             "after the head revision every tenant table must exist"
             f", found {sorted(existing)}"
         )
+
+        # 0002's downgrade is a real one: the policies go, the grants
+        # return to fail-closed, the private schema drops — and the
+        # upgrade applies it all again cleanly. This downgrade path,
+        # not the step-through above, is where the fail-closed state
+        # lives: a fresh upgrade of 0001 applies today's whole package.
+        command.downgrade(config, "0001")
+        assert _scalar(
+            url, "SELECT count(*) FROM pg_policies"
+                 " WHERE schemaname = 'public'"
+        ) == 0, "policies survived the 0002 downgrade"
+        assert _scalar(
+            url, "SELECT count(*) FROM pg_namespace"
+                 " WHERE nspname = 'portal_rls'"
+        ) == 0, "the private schema survived the 0002 downgrade"
+        for table in sorted(tenant_tables):
+            for privilege in _ALL_TABLE_PRIVILEGES:
+                assert _scalar(
+                    url,
+                    "SELECT has_table_privilege("
+                    "'authenticated', :table, :privilege)",
+                    table=f"public.{table}", privilege=privilege,
+                ) is False, (
+                    f"authenticated holds {privilege} on {table} after"
+                    " the 0002 downgrade"
+                )
+        command.upgrade(config, "head")
+        from app.core.rls import member_policies
+
+        # alembic_version stays fail-closed through the whole cycle too
+        for role in ("anon", "authenticated"):
+            for privilege in _ALL_TABLE_PRIVILEGES:
+                assert _scalar(
+                    url,
+                    "SELECT has_table_privilege(:role, :table, :privilege)",
+                    role=role, table="public.alembic_version",
+                    privilege=privilege,
+                ) is False, (
+                    f"{role} holds {privilege} on alembic_version after"
+                    " the downgrade cycle"
+                )
+        assert _scalar(
+            url, "SELECT count(*) FROM pg_policies"
+                 " WHERE schemaname = 'public'"
+        ) == sum(
+            len(specs) for specs in member_policies.POLICIES.values()
+        ), "the re-applied policy package is incomplete"
 
         # the first pass created the auth.uid() shim (it was absent)
         shim_owner = _scalar(
@@ -447,8 +1864,9 @@ def test_ac_6_postgres() -> None:
         assert _authenticated_uid(url, claim) == claim
 
         # a privilege planted by hand — the Supabase default-privilege
-        # situation — is revoked by apply_rls itself, on every table it
-        # covers, not only on the ones that never had it
+        # situation — is levelled by apply_rls itself, on every table
+        # it covers: the planted TRUNCATE is revoked, and what remains
+        # is exactly the documented matrix, no more
         from app.core.rls import apply_rls
 
         engine = create_engine(url)
@@ -462,16 +1880,21 @@ def test_ac_6_postgres() -> None:
                 apply_rls(connection)
             with engine.connect() as connection:
                 for table in sorted(tenant_tables):
-                    holds = connection.execute(
-                        text("SELECT has_table_privilege("
-                             "'authenticated', :table,"
-                             " 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')"),
-                        {"table": f"public.{table}"},
-                    ).scalar_one()
-                    assert holds is False, (
-                        f"apply_rls left authenticated with privileges"
-                        f" on {table}"
+                    allowed = set(
+                        _ALLOWED_AUTHENTICATED_DML[table].split(", ")
                     )
+                    for privilege in _ALL_TABLE_PRIVILEGES:
+                        holds = connection.execute(
+                            text("SELECT has_table_privilege("
+                                 "'authenticated', :table, :privilege)"),
+                            {"table": f"public.{table}",
+                             "privilege": privilege},
+                        ).scalar_one()
+                        assert holds is (privilege in allowed), (
+                            f"apply_rls left authenticated on {table}"
+                            f" with {privilege}={holds}, documented"
+                            f" {sorted(allowed)}"
+                        )
         finally:
             engine.dispose()
 
@@ -509,9 +1932,11 @@ def test_ac_6_postgres() -> None:
         # that name — the local Supabase CLI's supabase_auth_admin
         # situation. Reclaim the sentinel, plant the external owner,
         # upgrade head: it survives untouched too, and reclaiming it by
-        # name is what cleans it up afterwards.
-        _reclaim_auth_schema(url, "wo04_sentinel_owner")
+        # name is what cleans it up afterwards. The downgrade runs
+        # first: at head the S2 policies depend on auth.uid(), and
+        # dropping the function under them is refused.
         command.downgrade(config, "base")
+        _reclaim_auth_schema(url, "wo04_sentinel_owner")
         _plant_foreign_auth_uid(url, "wo04_external_owner", EXTERNAL_UUID)
         command.upgrade(config, "head")
         external_definition = str(_scalar(
@@ -535,9 +1960,12 @@ def test_ac_6_postgres() -> None:
         # what makes the upgrade real: the body's last act may already
         # have reached head, in which case an upgrade alone would be a
         # no-op and the shim the reclaim just dropped would stay dropped.
+        # It also runs before the reclaims, because at head the S2
+        # policies depend on auth.uid() and a reclaim's DROP FUNCTION is
+        # refused under them.
+        command.downgrade(config, "base")
         _reclaim_auth_schema(url, "wo04_sentinel_owner")
         _reclaim_auth_schema(url, "wo04_external_owner")
-        command.downgrade(config, "base")
         command.upgrade(config, "head")
 
 
@@ -920,6 +2348,244 @@ def _names_database_setting(node: ast.AST) -> bool:
         for keyword in node.keywords
     )
     return assigns_setting or dict_arg or keyword_value
+
+
+# The JUnit report the Postgres leg writes and its guard reads.
+GUARD_REPORT = "/tmp/pytest-postgres.xml"
+
+
+def _ci_job(workflow: str, name: str) -> str:
+    """Return one job's block from the workflow source.
+
+    Args:
+        workflow: The workflow file's text.
+        name: The job id, e.g. ``backend``.
+
+    Returns:
+        The job's block, from its key line to the next job's.
+
+    Raises:
+        AssertionError: When the job is not in the workflow.
+    """
+    match = re.search(
+        rf"(?ms)^  {name}:\n(?P<body>.*?)(?=^  [a-z][a-z0-9-]*:|\Z)",
+        workflow,
+    )
+    assert match, f"the workflow has no {name} job"
+    return match.group("body")
+
+
+def _ci_step(workflow: str, title: str) -> str:
+    """Return one step's block from the workflow source.
+
+    Args:
+        workflow: The workflow file's text.
+        title: The step's name, as written after ``- name:``.
+
+    Returns:
+        The step's block, up to the next step of the same job.
+
+    Raises:
+        AssertionError: When the step is not in the workflow.
+    """
+    start = workflow.find(f"- name: {title}\n")
+    assert start >= 0, f"the workflow has no step named {title!r}"
+    block: list[str] = []
+    for line in workflow[start:].splitlines(keepends=True):
+        if block and line.startswith("      - "):
+            break
+        block.append(line)
+    return "".join(block)
+
+
+def _extract_guard_script(workflow: str) -> str:
+    """Return the Python heredoc the workflow's guard step runs.
+
+    Args:
+        workflow: The workflow file's text.
+
+    Returns:
+        The exact script the step feeds to ``python -`` on stdin, so a
+        test can run the shipped bytes rather than a copy of them.
+
+    Raises:
+        AssertionError: When the workflow carries no guard heredoc.
+    """
+    lines = workflow.splitlines()
+    body: list[str] = []
+    collecting = False
+    for line in lines:
+        if line.strip() == "python - <<'PYEOF'":
+            collecting = True
+            continue
+        if collecting:
+            if line.strip() == "PYEOF":
+                return textwrap.dedent("\n".join(body))
+            body.append(line)
+    raise AssertionError("the workflow carries no PYEOF guard script")
+
+
+def _junit_xml(
+        tests: str, skipped: str, skip_name: str | None = None) -> str:
+    """Return one synthetic JUnit report.
+
+    Args:
+        tests: The suite's ``tests`` attribute.
+        skipped: The suite's ``skipped`` attribute.
+        skip_name: When set, one testcase carries a ``<skipped/>`` child
+            with this name.
+
+    Returns:
+        The report as XML text.
+    """
+    cases = '<testcase classname="tests.test_wo04" name="test_ac_4"/>'
+    if skip_name is not None:
+        cases += (
+            '<testcase classname="tests.test_wo04"'
+            f' name="{skip_name}"><skipped type="pytest.skip"/></testcase>'
+        )
+    return (
+        '<testsuites><testsuite name="pytest"'
+        f' tests="{tests}" skipped="{skipped}" failures="0" errors="0"'
+        f'>{cases}</testsuite></testsuites>'
+    )
+
+
+def _run_guard(
+        script: str, report: Path, expect_failure: bool) -> str:
+    """Run the extracted guard script against one report file.
+
+    Args:
+        script: The script extracted from the workflow.
+        report: The JUnit XML file to point it at.
+        expect_failure: Whether the run must exit non-zero.
+
+    Returns:
+        The script's combined output.
+    """
+    script_file = report.with_suffix(".guard.py")
+    script_file.write_text(script, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(script_file), str(report)],
+        capture_output=True, text=True, timeout=60,
+    )
+    combined = result.stdout + result.stderr
+    if expect_failure:
+        assert result.returncode != 0, (
+            f"the guard accepted a report it must refuse:\n{combined}"
+        )
+    else:
+        assert result.returncode == 0, (
+            f"the guard refused a clean report:\n{combined}"
+        )
+    return combined
+
+
+def test_ac_8(tmp_path: Path) -> None:
+    """AC-8: the Postgres leg cannot skip, and production needs the database.
+
+    The workflow's Postgres matrix leg writes a JUnit report and gains
+    a guard step — only on that leg — that parses the report with the
+    standard library and fails naming every skipped test, and when no
+    test ran at all; the guard script itself, extracted from the
+    workflow and run against synthetic reports, refuses skips and empty
+    runs. The workflow keeps everything WO-02 pinned: trust
+    authentication, the single ``PORTAL_TEST_DATABASE_URL``, the
+    read-only token, the timeouts. The docker job boots the production
+    image with a ``PORTAL_DATABASE_URL`` and no database running. And
+    on the application side, ``database_url`` is required in
+    production: boot without it fails closed, naming the setting.
+    """
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8")
+
+    # the Postgres leg writes the report, and only that leg writes one
+    assert f"--junitxml={GUARD_REPORT}" in workflow
+    assert workflow.count("--junitxml") == 1
+
+    # the guard step: Postgres leg only, stdlib only, exits non-zero
+    guard_step = _ci_step(workflow, "Refuse any skipped test on the Postgres leg")
+    assert "if: matrix.database == 'postgres'" in guard_step
+    assert "xml.etree.ElementTree" in guard_step
+    assert "sys.exit" in guard_step
+    assert GUARD_REPORT in guard_step
+
+    # the invariants WO-02 pinned stay true after the edit
+    backend = _ci_job(workflow, "backend")
+    assert backend.count("PORTAL_TEST_DATABASE_URL") == 1
+    assert "POSTGRES_HOST_AUTH_METHOD: trust" in backend
+    assert "POSTGRES_PASSWORD" not in workflow
+    for job in ("backend", "docker"):
+        block = _ci_job(workflow, job)
+        assert "permissions:" in block and "contents: read" in block, job
+        assert "timeout-minutes:" in block, job
+
+    # the docker job boots the image with a URL and no database
+    docker = _ci_job(workflow, "docker")
+    assert (
+        "-e PORTAL_DATABASE_URL=postgresql://postgres@localhost:5432"
+        "/portal_check" in docker
+    ), "the docker job does not hand the production image a database URL"
+
+    # the shipped guard script, run as bytes against synthetic reports
+    script = _extract_guard_script(workflow)
+    passed = tmp_path / "passed.xml"
+    passed.write_text(_junit_xml(tests="25", skipped="0"), encoding="utf-8")
+    _run_guard(script, passed, expect_failure=False)
+    skipped = tmp_path / "skipped.xml"
+    skipped.write_text(
+        _junit_xml(
+            tests="25", skipped="1",
+            skip_name="test_ac_6_postgres"),
+        encoding="utf-8")
+    outcome = _run_guard(script, skipped, expect_failure=True)
+    assert "test_ac_6_postgres" in outcome, (
+        f"the guard refused the run but named no skipped test:\n{outcome}"
+    )
+    empty = tmp_path / "empty.xml"
+    empty.write_text(_junit_xml(tests="0", skipped="0"), encoding="utf-8")
+    outcome = _run_guard(script, empty, expect_failure=True)
+    assert "tests=0" in outcome, (
+        f"the guard refused the empty run without saying why:\n{outcome}"
+    )
+
+    # the application side: production requires the database setting
+    from app.core.config import (
+        Settings,
+        SettingsError,
+        validate_required_for_production,
+    )
+
+    assert frozenset({"database_url"}) == Settings.REQUIRED_IN_PRODUCTION, (
+        "database_url must be required in production now that S2 ships"
+        " the factories that connect to it"
+    )
+    with pytest.raises(SettingsError, match="database_url"):
+        validate_required_for_production(
+            Settings(_env_file=None, env="production", database_url=None))
+    assert validate_required_for_production(
+        Settings(_env_file=None, env="production",
+                 database_url="sqlite:///./prod.db")) is None
+
+    # a real boot process without it fails closed, naming the setting.
+    # The process runs from an empty directory, not backend/: Settings
+    # reads a ``.env`` relative to the working directory, and a
+    # developer's backend/.env would satisfy the requirement there.
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from app.core.config import get_settings; get_settings()"],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(BACKEND)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode != 0, (
+        "a production boot without PORTAL_DATABASE_URL succeeded"
+    )
+    assert "database_url" in result.stderr, result.stderr
+
+    # the example environment documents the setting, with no secret
+    example = (BACKEND / ".env.example").read_text(encoding="utf-8")
+    assert "PORTAL_DATABASE_URL=sqlite:///./dev.db" in example
 
 
 def test_models_round_trip_and_constraints_on_sqlite(tmp_path: Path) -> None:

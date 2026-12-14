@@ -2,7 +2,7 @@
 
 A multi-client web application in which a client describes a software project to an AI interview agent, and a development organisation receives an approved, evidence-backed requirements document and a handover package. The client can answer by text; voice follows on the same engine.
 
-**Status:** planning complete, backend and frontend skeletons in place (2026-12-14). M1 is the text-first release, in English and Swedish; see the milestone table in `PRD.md` §12. The repository is public: nothing confidential belongs in it.
+**Status:** planning complete, backend and frontend skeletons and the database core with row-level security in place (2026-12-14). M1 is the text-first release, in English and Swedish; see the milestone table in `PRD.md` §12. The repository is public: nothing confidential belongs in it.
 
 ## Start here
 
@@ -28,8 +28,13 @@ backend/.venv/bin/pip install -r backend/requirements.dev.lock
 # lint
 backend/.venv/bin/ruff check backend/app backend/tests backend/scripts
 
-# test (offline, no database needed yet)
-cd backend && PYTHONPATH=. .venv/bin/python -m pytest tests/ -q && cd ..
+# test, both legs: sqlite always, offline; Postgres when
+# PORTAL_TEST_DATABASE_URL names a database ending in _test or _ci
+cd backend && PORTAL_TEST_DATABASE_URL="" PYTHONPATH=. \
+  .venv/bin/python -m pytest tests/ -q && cd ..
+cd backend && PORTAL_TEST_DATABASE_URL=postgresql://postgres@localhost:15433/postgres_ci \
+  PYTHONPATH=. .venv/bin/python -m pytest tests/ -q \
+  --junitxml=/tmp/pytest-postgres.xml && cd ..
 
 # run: copy backend/.env.example to backend/.env first — with nothing set,
 # the service boots in production mode (fail closed) and serves no API
@@ -39,11 +44,29 @@ cd backend && .venv/bin/uvicorn app.main:app --reload
 
 Configuration is one `Settings` class with the `PORTAL_` prefix: unknown keys are refused, and a misspelled `PORTAL_*` variable stops boot, naming the variable and the nearest setting. `PORTAL_ENV` defaults to `production` and fails closed — `dev` is opted in through `backend/.env` (copy it from `backend/.env.example`) and `test` belongs to the suite alone. Variables owned by other tools (`ANTHROPIC_API_KEY`, `SENTRY_DSN`, `RENDER_GIT_BRANCH`, `NEXT_TELEMETRY_DISABLED`) keep their names.
 
+The database is `PORTAL_DATABASE_URL`: SQLite for local development (`sqlite:///./dev.db` in the example environment), Postgres in production, where it is required — a production boot without it fails, naming the setting. Migrations are Alembic; the policy package (fail-closed revoke, then the member policies) is applied by the migrations through the one `apply_rls` entry point — which the Postgres trap tests also re-apply to keep a warm test database honest:
+
+```bash
+cd backend && PORTAL_ENV=dev PORTAL_DATABASE_URL=sqlite:///./dev.db \
+  .venv/bin/alembic upgrade head    # or: downgrade base, check for drift
+```
+
+Row-level security is proved only on the Postgres leg: the trap tests run as the `authenticated` role with a subject claim against two organisations, and that leg refuses any skipped test (CI parses the JUnit report `--junitxml` writes). For a local Postgres leg, run a disposable `postgres:17` and point `PORTAL_TEST_DATABASE_URL` at it — the database name must end in `_test` or `_ci`, or the bootstrap refuses it:
+
+```bash
+docker run --rm -d --name portal-postgres -p 15433:5432 \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postgres_ci postgres:17
+```
+
 The production image carries the application and the production lock only:
 
 ```bash
 docker build -t oap-backend backend/
-docker run --rm -d -p 8000:8000 oap-backend
+# the image boots in production, and production requires a database URL;
+# /health answers 200 with no database running — engines connect lazily
+docker run --rm -d -p 8000:8000 \
+  -e PORTAL_DATABASE_URL=postgresql://postgres@localhost:5432/portal_check \
+  oap-backend
 curl http://localhost:8000/health
 ```
 
@@ -53,7 +76,7 @@ curl http://localhost:8000/health
 PRD.md  ARCHITECTURE.md  BUILD-ORDER.md  DECISIONS.md  CLAUDE.md   the plan
 .factory/        the work orders as a machine contract and the project adapter
 scripts/         check_queue_sync.py: keeps the build order and the contract equal
-backend/         FastAPI service: app factory, settings, JSON logging, error shape
+backend/         FastAPI service: app factory, settings, JSON logging, error shape, database core and row-level security
 frontend/        Next.js application: App Router, design tokens, primitives, i18n, Vercel config
 voice/           LiveKit voice agent (from M2)
 docs/  legal/  ops/   created by the work orders that need them

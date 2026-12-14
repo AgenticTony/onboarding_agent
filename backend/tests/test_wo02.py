@@ -380,8 +380,9 @@ def test_boot_refuses_unknown_portal_variable(
     With ``PORTAL_ENV=production`` set and a misspelled variable in the
     process environment (pydantic-settings would silently ignore it),
     ``create_app()`` refuses, naming the variable and the nearest setting.
-    An unrelated variable changes nothing: production still boots, because
-    no setting is required yet.
+    An unrelated variable changes nothing: production still boots, with
+    the database URL the bootstrap set satisfying the one value
+    production requires (WO-04 S2).
     """
     monkeypatch.setenv("PORTAL_ENV", "production")
     monkeypatch.setenv("PORTAL_DBG", "1")
