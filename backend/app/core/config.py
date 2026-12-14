@@ -16,6 +16,20 @@ Variables owned by other tools keep their names — ``ANTHROPIC_API_KEY``,
 ``SENTRY_DSN``, ``RENDER_GIT_BRANCH``, ``NEXT_TELEMETRY_DISABLED`` — and the
 application never defines them under its own prefix.
 
+The settings WO-12 adds: ``PORTAL_LLM_PROVIDER`` (the provider behind
+the one LLMClient door; ``fake`` by default, refused in production at
+first use), ``PORTAL_ANTHROPIC_API_KEY`` (passed explicitly to the SDK;
+``ANTHROPIC_API_KEY`` itself belongs to the SDK and is never read),
+``PORTAL_ANTHROPIC_BASE_URL`` (the destination of every model call,
+passed explicitly for the same reason — the SDK reads its own
+``ANTHROPIC_BASE_URL`` when no base URL is given, and an exported
+variable must never decide where client words and the key go),
+``PORTAL_ANTHROPIC_MAX_RETRIES`` and ``PORTAL_ANTHROPIC_TIMEOUT_SECONDS``
+(the SDK client's retry budget and overall timeout, constrained to
+non-negative and positive), and ``PORTAL_RUN_LLM_SMOKE`` (the opt-in
+live smoke test flag, a setting because the boot guard refuses unknown
+``PORTAL_*`` variables).
+
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
 The database URL is required there since WO-04 S2 shipped the session
@@ -35,9 +49,15 @@ from collections.abc import Mapping
 from functools import lru_cache
 from typing import ClassVar, Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_PREFIX = "PORTAL_"
+
+#: The Anthropic API's own URL: the default destination of every model
+#: call, so a proxy is a deliberate ``PORTAL_ANTHROPIC_BASE_URL`` and
+#: never an accident of the SDK's environment.
+ANTHROPIC_BASE_URL_DEFAULT = "https://api.anthropic.com"
 
 
 class SettingsError(RuntimeError):
@@ -80,6 +100,50 @@ class Settings(BaseSettings):
     # it fails closed there, before any write, when unset.
     supabase_service_key: str | None = None
 
+    # The model provider behind the one LLMClient door (WO-12):
+    # "anthropic" or "fake". The default is "fake" because local
+    # development and the suite need no provider setting — and the
+    # registry refuses "fake" at first use in production, so the
+    # default can never put a scripted client behind a real deployment
+    # (which is also why this is not in REQUIRED_IN_PRODUCTION: the CI
+    # docker job boots the production image with no provider set).
+    llm_provider: str = "fake"
+    # The Anthropic API key, passed explicitly to the SDK client. The
+    # SDK's own ANTHROPIC_API_KEY variable belongs to the SDK and is
+    # never read by this application; when this setting is unset, the
+    # registry refuses to construct the anthropic client rather than
+    # letting the SDK fall back to the environment or a login profile.
+    # Not in REQUIRED_IN_PRODUCTION for the same CI reason as above.
+    anthropic_api_key: str | None = None
+    # The destination of every model call, passed explicitly to the SDK
+    # client. The SDK reads its own ANTHROPIC_BASE_URL variable whenever
+    # no base URL is passed — so without this setting, an exported
+    # variable would silently send every client's words and the key to
+    # whichever host it names. A proxy is therefore a deliberate
+    # configuration here, never an accident of the environment; it must
+    # be a bare HTTPS origin — scheme and host only, a port allowed,
+    # refused at first use — because a username or password typed into
+    # a URL would replace the application's credential. An empty value
+    # falls back to the provider's own URL.
+    anthropic_base_url: str = ANTHROPIC_BASE_URL_DEFAULT
+    # The SDK client's retry budget and overall timeout (WO-12). The
+    # SDK owns all retrying — twice by default, honouring retry-after —
+    # and this application adds no second loop around it; the numbers
+    # are settings so the owner can tune them without a code change.
+    # Constrained: a non-positive timeout or a negative retry budget is
+    # a mistake that must stop settings load, not every call at first
+    # use. The timeout (default 120 s; the SDK's own default is ten
+    # minutes, far too long for an interview turn) keeps the SDK's 5 s
+    # connect timeout and caps the whole exchange.
+    anthropic_max_retries: int = Field(default=2, ge=0)
+    anthropic_timeout_seconds: float = Field(default=120.0, gt=0)
+    # The opt-in live smoke test flag (WO-12 AC-6): PORTAL_RUN_LLM_SMOKE
+    # is a real setting precisely because it carries the PORTAL_ prefix
+    # — the boot environment guard refuses any PORTAL_* variable that
+    # matches no setting (ADR-026), so the flag the order names must be
+    # one. It gates the one test allowed to make a real provider call;
+    # it is never set in CI.
+    run_llm_smoke: bool = False
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.
     REQUIRED_IN_PRODUCTION: ClassVar[frozenset[str]] = frozenset(

@@ -33,3 +33,8 @@ psycopg-binary>=3.3,<4
 sqlalchemy>=2.0,<3
 pyjwt>=2.15,<3
 cryptography>=51,<52
+# The model provider door (WO-12): the official Anthropic SDK. The only
+# code that talks to the language model, constructed in exactly one place
+# (backend/app/llm/registry.py) with an explicit key, retry budget and
+# timeout. Apache-2.0; its transitive pins are in the lock files.
+anthropic>=2.20,<3
