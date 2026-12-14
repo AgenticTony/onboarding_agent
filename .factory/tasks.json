@@ -102,7 +102,11 @@
           ".gitignore",
           ".dockerignore",
           "README.md",
-          ".factory/baselines.json"
+          ".factory/baselines.json",
+          "backend/app/__init__.py",
+          "backend/app/api/__init__.py",
+          "backend/app/core/__init__.py",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -116,7 +120,7 @@
         },
         {
           "id": "AC-2",
-          "text": "Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`. A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
+          "text": "Configuration is read through one typed `Settings` class (pydantic-settings) with the prefix `PORTAL_`, and the default environment is `production`: `dev` and `test` are opt-in, so a deployment that forgets the variable fails closed (ADR-030). A key that matches no setting is refused when it comes from the environment file or from the constructor, naming the key; and, because pydantic-settings ignores a misspelled variable in the process environment, boot refuses any `PORTAL_*` variable that matches no setting, naming the variable and the nearest setting. Required values are validated at import when `PORTAL_ENV=production`. A source-level test proves no module outside `app/core/config.py` reads `os.environ` directly.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo02.py::test_ac_2"
@@ -191,7 +195,7 @@
         },
         {
           "ecosystem": "pypi",
-          "name": "httpx"
+          "name": "httpx2"
         },
         {
           "ecosystem": "pypi",
@@ -240,12 +244,11 @@
           "frontend/tsconfig.json",
           "frontend/eslint.config.mjs",
           "frontend/postcss.config.mjs",
-          "frontend/next-env.d.ts",
           "frontend/.env.example",
           "frontend/.gitignore",
           "frontend/README.md",
           ".github/workflows/frontend.yml",
-          "vercel.json"
+          "frontend/vercel.json"
         ]
       },
       "acceptance": [
@@ -260,16 +263,16 @@
         },
         {
           "id": "AC-2",
-          "text": "Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition and that no primitive inlines a colour).",
+          "text": "Type-check and lint pass under the repository's config; the design tokens exist as CSS variables in `globals.css` and the `cn()` helper plus Button, Input, Label, Card and Alert primitives render with them (tests assert class composition, and that no primitive, component or page names a raw colour).",
           "check": {
             "type": "command",
-            "ref": "cd frontend && npx tsc --noEmit --noUnusedLocals --noUnusedParameters && npm run lint && node --import tsx --test tests/wo03_shell.test.ts",
+            "ref": "cd frontend && npm run typecheck && npm run lint && node --import tsx --test tests/wo03_shell.test.ts",
             "expect": "exit 0"
           }
         },
         {
           "id": "AC-3",
-          "text": "`vercel.json` pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing.",
+          "text": "`frontend/vercel.json`, in the Vercel project's root directory, pins every function to one European region (`fra1`) and sets the baseline security headers; a test reads the file and fails if the region is absent or different, or if any baseline header is missing.",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --import tsx --test tests/wo03_vercel.test.ts",
@@ -278,7 +281,7 @@
         },
         {
           "id": "AC-4",
-          "text": "All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test walks the dictionaries and the `app/` and `components/` trees and fails on hard-coded English outside the dictionary (an opt-out comment must state a reason).",
+          "text": "All user-facing copy goes through one typed i18n module: dictionaries split one file per screen or feature and composed by one index, with a `useT()` hook and interpolation helpers, so that two work orders never edit the same dictionary file. A test parses the syntax tree of every file under `src/` outside the dictionaries and fails on hard-coded copy in JSX text, in attributes and in string literals (an opt-out comment must state a reason).",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --import tsx --test tests/wo03_i18n.test.ts",
@@ -287,7 +290,7 @@
         },
         {
           "id": "AC-5",
-          "text": "The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`.",
+          "text": "The frontend test runner is Node's built-in `node:test` with `tsx` as its loader, so tests can import components and path aliases; it runs as `npm test`, which runs both `.test.ts` and `.test.tsx` files and fails when it finds none. The type-check is `npm run typecheck`: `next typegen`, then `tsc`. CI has a frontend workflow in its own file, `.github/workflows/frontend.yml`, that runs lint, type-check, the unit tests and `npm run build`; package dependencies are pinned in `package-lock.json` and installed with `npm ci`.",
           "check": {
             "type": "command",
             "ref": "cd frontend && npm test && test -f .github/workflows/frontend.yml",
@@ -302,7 +305,7 @@
       ],
       "owner_steps": [
         {
-          "text": "Create the Vercel project from the GitHub repository, confirm the function region reads Frankfurt in the project settings as well as in `vercel.json`, and check that the first preview deployment builds.",
+          "text": "Create the Vercel project from the GitHub repository with `frontend` as its Root Directory (the project root, where `vercel.json` is read), confirm the function region reads Frankfurt in the project settings as well as in `frontend/vercel.json`, add `PORTAL_API_BASE_URL` to the project's environment variables, and check that the first preview deployment builds.",
           "done": false
         }
       ],
@@ -3145,7 +3148,7 @@
           "frontend/src/proxy.ts",
           "frontend/src/app/api/**",
           "frontend/next.config.ts",
-          "vercel.json",
+          "frontend/vercel.json",
           "frontend/tests/**",
           ".github/workflows/ci.yml",
           "docs/SECURITY.md"
@@ -3509,7 +3512,7 @@
           "backend/app/core/boot.py",
           "backend/app/core/config.py",
           "render.yaml",
-          "vercel.json",
+          "frontend/vercel.json",
           "ops/**",
           ".github/workflows/ci.yml",
           "docs/DEPLOYMENT.md",
@@ -3528,7 +3531,7 @@
         },
         {
           "id": "AC-2",
-          "text": "`render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.",
+          "text": "`render.yaml` declares the API as a Docker service in Frankfurt with its health check path, and `frontend/vercel.json` pins the functions to Frankfurt with the security headers; a CI blueprint test fails if the region, the health check or a header changes.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo30.py::test_ac_2"
