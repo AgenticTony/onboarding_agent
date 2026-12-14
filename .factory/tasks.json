@@ -1266,8 +1266,10 @@
           "backend/app/discovery/coverage.py",
           "backend/app/discovery/statuses.py",
           "backend/app/discovery/planner.py",
+          "backend/app/discovery/__init__.py",
           "backend/app/models/requirements.py",
           "backend/app/models/findings.py",
+          "backend/app/models/__init__.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**"
