@@ -20,8 +20,11 @@ Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
 The database URL is required there since WO-04 S2 shipped the session
 factories that connect to it — a production boot without a database
-fails closed, naming the setting. Later orders add names as their
-features arrive; authentication is WO-05's.
+fails closed, naming the setting. WO-05 adds ``supabase_url`` as a
+setting but deliberately not to that set: the deployment pipelines do
+not carry the value until WO-27/WO-30, so the token verifier fails
+closed on an unset or plain-HTTP URL itself, per request, without ever
+decoding an unverified token.
 """
 
 from __future__ import annotations
@@ -61,6 +64,13 @@ class Settings(BaseSettings):
     # The application database. Required in production since WO-04 S2:
     # the session factories connect to it, so a boot without one fails.
     database_url: str | None = None
+    # The Supabase project URL (WO-05): the base the token verifier
+    # derives its JWKS endpoint and issuer from. Deliberately NOT in
+    # REQUIRED_IN_PRODUCTION yet — CI and Render do not carry it until
+    # WO-27/WO-30 wire the production secret checklist — so the
+    # verifier itself fails closed on an unset or plain-HTTP value
+    # instead of boot failing here.
+    supabase_url: str | None = None
 
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.

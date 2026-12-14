@@ -44,6 +44,8 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import health
+from app.api.v1 import auth as v1_auth
+from app.api.v1 import projects as v1_projects
 from app.core.config import check_environment, get_settings
 from app.core.logging import bind_request_id, configure_logging, get_request_id
 
@@ -165,6 +167,11 @@ async def http_exception_handler(
     ``Retry-After`` on a 429 — reach the response together with the request
     id; later orders depend on both.
 
+    The code comes from the status, unless the exception's detail is a
+    ``{"code", "message"}`` pair — the way a dependency names a machine
+    code the status alone cannot carry (WO-05's ``not_a_member``, for
+    example, on a 403 that is otherwise ``forbidden``).
+
     Args:
         request: The request that failed.
         exc: The exception, carrying the status code and its headers.
@@ -174,15 +181,38 @@ async def http_exception_handler(
         a code and the request id.
     """
     request_id = _request_id(request)
-    code = _HTTP_CODE_BY_STATUS.get(exc.status_code, "http_error")
+    code, message = _code_and_message(exc)
     headers = dict(exc.headers) if exc.headers else {}
     if request_id:
         headers["X-Request-Id"] = request_id
     return JSONResponse(
         status_code=exc.status_code,
-        content=_error_body(code, str(exc.detail), request_id),
+        content=_error_body(code, message, request_id),
         headers=headers or None,
     )
+
+
+def _code_and_message(exc: StarletteHTTPException) -> tuple[str, str]:
+    """Return the error code and message one exception carries.
+
+    Args:
+        exc: The exception whose detail becomes the body.
+
+    Returns:
+        The explicit pair when the detail is a well-formed
+        ``{"code", "message"}`` dict (both strings, nothing more in
+        it), else the status-derived code with the detail as the
+        message — the shape every WO-02 test pins.
+    """
+    detail = exc.detail
+    if (
+        isinstance(detail, dict)
+        and set(detail) == {"code", "message"}
+        and isinstance(detail["code"], str)
+        and isinstance(detail["message"], str)
+    ):
+        return detail["code"], detail["message"]
+    return _HTTP_CODE_BY_STATUS.get(exc.status_code, "http_error"), str(detail)
 
 
 async def validation_exception_handler(
@@ -338,6 +368,8 @@ def create_app() -> FastAPI:
     )
     application.add_exception_handler(Exception, unhandled_exception_handler)
     application.include_router(health.router)
+    application.include_router(v1_auth.router)
+    application.include_router(v1_projects.router)
     return application
 
 

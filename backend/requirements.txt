@@ -12,6 +12,11 @@
 # psycopg-binary are LGPL-3.0-only, permitted unmodified as dynamic
 # dependencies by ADR-008. psycopg-binary is the prebuilt libpq wheel —
 # no compiler needed on python:3.12-slim.
+#
+# The verification stack (WO-05): PyJWT (MIT) verifies the Supabase Auth
+# access tokens; cryptography (Apache-2.0 OR BSD-3-Clause) supplies the
+# asymmetric key handling PyJWT needs for ES256/RS256 and is also what
+# the tests use to mint key pairs in memory. Both permissive (ADR-008).
 fastapi>=0.168,<1
 httpx2>=2.18,<3
 pydantic>=2.14,<3
@@ -21,3 +26,5 @@ alembic>=1.20,<2
 psycopg>=3.3,<4
 psycopg-binary>=3.3,<4
 sqlalchemy>=2.0,<3
+pyjwt>=2.15,<3
+cryptography>=51,<52
