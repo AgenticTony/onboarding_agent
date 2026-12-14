@@ -1066,7 +1066,8 @@
           "frontend/src/i18n/**",
           "frontend/tests/**",
           "frontend/package.json",
-          "frontend/package-lock.json"
+          "frontend/package-lock.json",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -1171,7 +1172,8 @@
           "frontend/src/components/client/**",
           "frontend/src/components/privacy/**",
           "frontend/src/i18n/**",
-          "frontend/tests/**"
+          "frontend/tests/**",
+          "frontend/src/app/auth/**"
         ]
       },
       "acceptance": [
@@ -1404,7 +1406,9 @@
           "backend/tests/**",
           "backend/requirements*",
           "backend/app/core/config.py",
-          "backend/scripts/update_prompt_manifest.py"
+          "backend/scripts/update_prompt_manifest.py",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -1545,7 +1549,12 @@
           "backend/app/llm/prompts/**",
           "backend/app/core/rls/**",
           "backend/alembic/**",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/core/config.py",
+          "backend/app/main.py",
+          "backend/app/worker.py",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -1675,7 +1684,13 @@
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/app/main.py",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/models/__init__.py",
+          "backend/app/models/tenants.py",
+          "backend/app/core/config.py",
+          "backend/app/core/ratelimit.py",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -1773,7 +1788,8 @@
           "frontend/src/components/interview/**",
           "frontend/src/lib/sse/**",
           "frontend/src/i18n/**",
-          "frontend/tests/**"
+          "frontend/tests/**",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -1881,7 +1897,14 @@
           "frontend/src/app/p/**",
           "frontend/src/components/uploads/**",
           "frontend/src/i18n/**",
-          "frontend/tests/**"
+          "frontend/tests/**",
+          "backend/app/main.py",
+          "backend/app/models/__init__.py",
+          "backend/app/core/config.py",
+          "backend/app/jobs/**",
+          "README.md",
+          "backend/.env.example",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -2022,7 +2045,10 @@
           "backend/tests/**",
           "backend/requirements*",
           ".github/workflows/ci.yml",
-          "backend/app/core/config.py"
+          "backend/app/core/config.py",
+          "backend/app/jobs/**",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -2134,7 +2160,8 @@
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
-          "backend/requirements*"
+          "backend/requirements*",
+          "backend/app/models/__init__.py"
         ]
       },
       "acceptance": [
@@ -2299,7 +2326,8 @@
           "backend/app/llm/prompts/**",
           "backend/app/core/rls/**",
           "backend/alembic/**",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/models/__init__.py"
         ]
       },
       "acceptance": [
@@ -2373,7 +2401,8 @@
       "risk": [
         "privacy",
         "external_service",
-        "auth"
+        "auth",
+        "migration"
       ],
       "gates": {
         "spec_approval": true,
@@ -2389,7 +2418,12 @@
           "backend/app/llm/prompts/**",
           "backend/app/discovery/languages.py",
           "backend/app/core/config.py",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/models/tenants.py",
+          "backend/alembic/**",
+          "backend/app/api/v1/admin_projects.py",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -2481,7 +2515,9 @@
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
-          "backend/requirements*"
+          "backend/requirements*",
+          "backend/app/main.py",
+          "backend/app/models/__init__.py"
         ]
       },
       "acceptance": [
@@ -2586,7 +2622,9 @@
           "backend/app/models/document_versions.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/main.py",
+          "backend/app/models/__init__.py"
         ]
       },
       "acceptance": [
@@ -2727,7 +2765,8 @@
           "frontend/src/i18n/**",
           "frontend/tests/**",
           "frontend/package.json",
-          "frontend/package-lock.json"
+          "frontend/package-lock.json",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -2834,7 +2873,8 @@
           "frontend/src/components/review/**",
           "frontend/src/lib/markdown/**",
           "frontend/src/i18n/**",
-          "frontend/tests/**"
+          "frontend/tests/**",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -2942,7 +2982,10 @@
           "frontend/src/app/admin/**",
           "frontend/src/components/admin/**",
           "frontend/src/i18n/**",
-          "frontend/tests/**"
+          "frontend/tests/**",
+          "backend/app/main.py",
+          "backend/app/models/__init__.py",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -3074,7 +3117,8 @@
           "backend/app/api/v1/admin_audit*.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/main.py"
         ]
       },
       "acceptance": [
@@ -3171,7 +3215,11 @@
           "frontend/vercel.json",
           "frontend/tests/**",
           ".github/workflows/ci.yml",
-          "docs/SECURITY.md"
+          "docs/SECURITY.md",
+          "README.md",
+          "backend/.env.example",
+          "frontend/.env.example",
+          "frontend/README.md"
         ]
       },
       "acceptance": [
@@ -3314,7 +3362,13 @@
           "frontend/src/components/privacy/**",
           "frontend/src/i18n/**",
           "backend/tests/**",
-          "frontend/tests/**"
+          "frontend/tests/**",
+          "backend/app/main.py",
+          "backend/app/models/__init__.py",
+          "backend/app/core/config.py",
+          "README.md",
+          "backend/.env.example",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -3422,7 +3476,14 @@
           "frontend/src/components/admin/**",
           "frontend/src/i18n/**",
           "frontend/tests/**",
-          "docs/RUNBOOK.md"
+          "docs/RUNBOOK.md",
+          "backend/app/core/config.py",
+          "backend/app/worker.py",
+          "README.md",
+          "backend/.env.example",
+          "frontend/.env.example",
+          "frontend/README.md",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -3537,7 +3598,9 @@
           ".github/workflows/ci.yml",
           "docs/DEPLOYMENT.md",
           "backend/scripts/**",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/main.py",
+          "README.md"
         ]
       },
       "acceptance": [
@@ -4598,7 +4661,9 @@
           "backend/app/llm/prompts/**",
           "backend/app/models/document_versions.py",
           "backend/tests/**",
-          "docs/ARCHITECTURE-CATALOGUE.md"
+          "docs/ARCHITECTURE-CATALOGUE.md",
+          "backend/app/main.py",
+          "backend/app/models/__init__.py"
         ]
       },
       "acceptance": [
@@ -4693,7 +4758,9 @@
           "backend/app/api/v1/architecture*.py",
           "backend/app/api/v1/handover*.py",
           "docs/schemas/handover-package.schema.json",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/app/main.py",
+          "frontend/src/lib/api/bridge-allowlist.ts"
         ]
       },
       "acceptance": [
@@ -4785,7 +4852,8 @@
       "risk": [
         "cross_repo",
         "external_service",
-        "privacy"
+        "privacy",
+        "migration"
       ],
       "gates": {
         "spec_approval": true,
@@ -4799,7 +4867,13 @@
           "backend/app/api/v1/*handover*.py",
           "backend/app/models/handovers.py",
           "backend/tests/**",
-          "docs/FACTORY-INTEGRATION.md"
+          "docs/FACTORY-INTEGRATION.md",
+          "backend/app/main.py",
+          "backend/app/jobs/**",
+          "backend/app/core/config.py",
+          "backend/alembic/**",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
