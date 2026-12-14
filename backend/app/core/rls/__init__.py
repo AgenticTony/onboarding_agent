@@ -16,7 +16,11 @@ member-policy module (S2) attaches to the same six tables — the
 foundation stays first in the registry, so fail-closed ownership never
 moves — and adds the ``authenticated`` DML grants, the private-schema
 ``SECURITY DEFINER`` helpers and the per-table member policies of
-``ARCHITECTURE.md`` §4.
+``ARCHITECTURE.md`` §4. The discovery module (WO-11 S1) owns the four
+discovery tables: the same member policies on them, the project-member
+read of a project's requirements, evidence and questions, and the
+``BEFORE UPDATE`` triggers that hold a project member to the
+confirmation columns and stamp the confirmer.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from typing import Protocol
 
 from sqlalchemy.engine import Connection
 
-from app.core.rls import foundation, member_policies
+from app.core.rls import discovery_policies, foundation, member_policies
 
 
 class PolicyModule(Protocol):
@@ -55,8 +59,12 @@ class PolicyModule(Protocol):
 # One module per group of tenant tables. The foundation module stays
 # first: fail_closed_statements routes to the first module that
 # declares a table, and fail-closed ownership of the foundation tables
-# is the foundation module's to keep.
-RLS_MODULES: tuple[PolicyModule, ...] = (foundation, member_policies)
+# is the foundation module's to keep. The discovery module runs after
+# the member module: its policies and triggers call the membership
+# helpers the member module provisions in the private schema.
+RLS_MODULES: tuple[PolicyModule, ...] = (
+    foundation, member_policies, discovery_policies,
+)
 
 
 def declared_tables() -> frozenset[str]:

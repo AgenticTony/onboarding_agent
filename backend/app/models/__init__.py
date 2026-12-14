@@ -9,6 +9,12 @@ each.
 from __future__ import annotations
 
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
+from app.models.findings import Finding
+from app.models.requirements import (
+    OpenQuestion,
+    Requirement,
+    RequirementEvidence,
+)
 from app.models.tenants import (
     AuditEvent,
     Client,
@@ -22,10 +28,14 @@ __all__ = [
     "AuditEvent",
     "Base",
     "Client",
+    "Finding",
+    "OpenQuestion",
     "OrgMember",
     "Organisation",
     "Project",
     "ProjectMember",
+    "Requirement",
+    "RequirementEvidence",
     "TenantBase",
     "TimestampMixin",
     "utcnow",

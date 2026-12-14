@@ -516,6 +516,50 @@ _ALLOWED_AUTHENTICATED_DML: dict[str, str] = dict.fromkeys(
 ) | {"audit_events": "SELECT, INSERT"}
 
 
+def _policy_modules() -> list[object]:
+    """Return every registered policy module that declares policies.
+
+    Later orders add their tables through their own modules and their
+    own registry line; the live checks below verify every one of them
+    the same way this order verifies its own six tables.
+
+    Returns:
+        The registered modules holding a ``POLICIES`` declaration.
+    """
+    from app.core import rls
+
+    return [
+        module for module in rls.RLS_MODULES
+        if hasattr(module, "POLICIES")
+    ]
+
+
+def _authenticated_dml_by_table() -> dict[str, str]:
+    """Return the documented DML grant per table, across the registry.
+
+    The foundation six keep this order's pin — a module that changed
+    one of those grants fails here — and every later module's tables
+    are admitted exactly as that module declares them, so the live
+    privilege matrix still has to match the documentation on both
+    sides.
+
+    Returns:
+        The table-to-grant mapping every registered module declares.
+    """
+    from app.core import rls
+
+    grants: dict[str, str] = {}
+    for module in rls.RLS_MODULES:
+        for table, grant in getattr(module, "DML_GRANTS", {}).items():
+            if table in _ALLOWED_AUTHENTICATED_DML:
+                assert grant == _ALLOWED_AUTHENTICATED_DML[table], (
+                    f"the registered module for {table} drifted from"
+                    f" the WO-04 documented grant: {grant!r}"
+                )
+            grants[table] = grant
+    return grants
+
+
 def _roles_in(expression: str) -> frozenset[str]:
     """Return which organisation-role literals an expression names.
 
@@ -738,15 +782,14 @@ def test_ac_3_postgres() -> None:
     bypasses row-level security, the precondition that keeps them from
     recursing through the policies that call them.
     """
-    from app.core import database
-    from app.core.rls import member_policies
+    from app.core import database, rls
 
     url = the_bootstrap.TEST_DATABASE_URL
     database.configure_database(url)
     command.upgrade(_alembic_config(url), "head")
 
     # exactly the declared policies, on exactly the declared tables,
-    # every one TO authenticated
+    # every one TO authenticated — across every registered module
     by_table: dict[str, dict[str, tuple[str, frozenset[str]]]] = {}
     for tablename, policyname, cmd, roles in _rows(
         url,
@@ -756,21 +799,29 @@ def test_ac_3_postgres() -> None:
         by_table.setdefault(tablename, {})[policyname] = (
             cmd, frozenset(roles)
         )
-    assert set(by_table) == set(member_policies.TABLES), (
-        f"policies on unexpected tables: {set(by_table) ^ set(member_policies.TABLES)}"
+    declared_policy_tables: set[str] = set()
+    for module in _policy_modules():
+        policies = module.POLICIES
+        for table, specs in policies.items():
+            declared_policy_tables.add(table)
+            expected = {
+                spec.name: (spec.command, frozenset({"authenticated"}))
+                for spec in specs
+            }
+            assert by_table.get(table, {}) == expected, (
+                f"{table}: applied policies differ from the declaration"
+                f" of {getattr(module, '__name__', 'a registered module')}"
+            )
+    assert set(by_table) == declared_policy_tables, (
+        "policies on unexpected tables:"
+        f" {set(by_table) ^ declared_policy_tables}"
     )
-    for table, specs in member_policies.POLICIES.items():
-        expected = {
-            spec.name: (spec.command, frozenset({"authenticated"}))
-            for spec in specs
-        }
-        assert by_table[table] == expected, (
-            f"{table}: applied policies differ from the declaration"
-        )
 
-    # the privilege matrix, exact in both directions
-    for table in sorted(member_policies.TABLES):
-        allowed = set(member_policies.DML_GRANTS[table].split(", "))
+    # the privilege matrix, exact in both directions, every declared
+    # table across the registry
+    for table, documented_grant in sorted(
+            _authenticated_dml_by_table().items()):
+        allowed = set(documented_grant.split(", "))
         for role in ("anon", "authenticated"):
             for privilege in _ALL_TABLE_PRIVILEGES:
                 holds = _scalar(
@@ -800,6 +851,8 @@ def test_ac_3_postgres() -> None:
     for signature in (
         "portal_rls.active_org_role(uuid, uuid)",
         "portal_rls.is_active_project_member(uuid, uuid, uuid)",
+        "portal_rls.guard_requirements_client_update()",
+        "portal_rls.guard_open_questions_client_update()",
     ):
         assert _scalar(
             url, "SELECT has_function_privilege('authenticated', :f,"
@@ -849,9 +902,10 @@ def test_ac_3_postgres() -> None:
     finally:
         levelling.dispose()
 
-    # the helpers themselves: definer, empty search_path, owned by a
-    # role that bypasses row-level security (the no-recursion
-    # precondition under FORCE ROW LEVEL SECURITY)
+    # the helpers and the registered modules' trigger functions
+    # themselves: definer, empty search_path, owned by a role that
+    # bypasses row-level security (the no-recursion precondition under
+    # FORCE ROW LEVEL SECURITY) — and nothing else in the schema
     helper_rows = _rows(
         url,
         "SELECT p.proname, p.prosecdef, p.proconfig,"
@@ -861,9 +915,15 @@ def test_ac_3_postgres() -> None:
         "   ON r.rolname = pg_get_userbyid(p.proowner)"
         " WHERE p.pronamespace = 'portal_rls'::regnamespace",
     )
-    assert {row[0] for row in helper_rows} == {
-        "active_org_role", "is_active_project_member"
-    }, "the private schema holds unexpected functions"
+    expected_functions = {"active_org_role", "is_active_project_member"}
+    for module in rls.RLS_MODULES:
+        for definition in getattr(module, "TRIGGER_FUNCTIONS", {}).values():
+            name = definition.split("FUNCTION ", 1)[1].split("(", 1)[0]
+            expected_functions.add(name.rsplit(".", 1)[-1])
+    assert {row[0] for row in helper_rows} == expected_functions, (
+        "the private schema holds unexpected functions:"
+        f" {sorted({row[0] for row in helper_rows} ^ expected_functions)}"
+    )
     for proname, prosecdef, proconfig, _owner, bypass in helper_rows:
         assert prosecdef is True, f"{proname} is not SECURITY DEFINER"
         assert any(
@@ -1032,8 +1092,12 @@ def _purge_two_org_world(world: _TwoOrgWorld) -> None:
             "DELETE FROM public.organisations WHERE id IN (:a, :b)"),
             {"a": world.org_a, "b": world.org_b})
         session.commit()
-        # the shared leg database ends empty, not merely our rows gone
-        for table in sorted(TENANT_TABLES):
+        # the shared leg database ends empty, not merely our rows gone:
+        # every tenant table the metadata holds, this order's six and
+        # every later order's alike
+        from app.models import Base
+
+        for table in sorted(set(Base.metadata.tables)):
             remaining = session.execute(text(
                 f'SELECT count(*) FROM public."{table}"')).scalar_one()
             assert remaining == 0, (
@@ -1716,6 +1780,7 @@ def test_ac_6_postgres() -> None:
     from app.models import Base
 
     tenant_tables = set(Base.metadata.tables) - {"alembic_version"}
+    documented_dml = _authenticated_dml_by_table()
     url = the_bootstrap.TEST_DATABASE_URL
     config = _alembic_config(url)
     script = ScriptDirectory.from_config(config)
@@ -1759,7 +1824,7 @@ def test_ac_6_postgres() -> None:
                 # MAINTAIN, and never UPDATE or DELETE on audit_events.
                 # Every revision applies the same global package, so
                 # the upgrade path cannot drift below it either.
-                allowed = set(_ALLOWED_AUTHENTICATED_DML[table].split(", "))
+                allowed = set(documented_dml[table].split(", "))
                 for privilege in _ALL_TABLE_PRIVILEGES:
                     holds = _scalar(
                         url,
@@ -1811,7 +1876,18 @@ def test_ac_6_postgres() -> None:
             url, "SELECT count(*) FROM pg_namespace"
                  " WHERE nspname = 'portal_rls'"
         ) == 0, "the private schema survived the 0002 downgrade"
-        for table in sorted(tenant_tables):
+        # 0003's downgrade dropped the discovery tables; exactly the
+        # foundation six remain, and authenticated holds nothing on any
+        # of them — fail-closed, all the way down
+        remaining = {
+            name for name in tenant_tables
+            if _rls_flags(url, name) is not None
+        }
+        assert remaining == FOUNDATION_TABLES, (
+            "after the 0002 downgrade the tenant tables must be exactly"
+            f" the foundation six, found {sorted(remaining)}"
+        )
+        for table in sorted(remaining):
             for privilege in _ALL_TABLE_PRIVILEGES:
                 assert _scalar(
                     url,
@@ -1823,7 +1899,6 @@ def test_ac_6_postgres() -> None:
                     " the 0002 downgrade"
                 )
         command.upgrade(config, "head")
-        from app.core.rls import member_policies
 
         # alembic_version stays fail-closed through the whole cycle too
         for role in ("anon", "authenticated"):
@@ -1841,7 +1916,9 @@ def test_ac_6_postgres() -> None:
             url, "SELECT count(*) FROM pg_policies"
                  " WHERE schemaname = 'public'"
         ) == sum(
-            len(specs) for specs in member_policies.POLICIES.values()
+            len(specs)
+            for module in _policy_modules()
+            for specs in module.POLICIES.values()
         ), "the re-applied policy package is incomplete"
 
         # the first pass created the auth.uid() shim (it was absent)
@@ -1881,7 +1958,7 @@ def test_ac_6_postgres() -> None:
             with engine.connect() as connection:
                 for table in sorted(tenant_tables):
                     allowed = set(
-                        _ALLOWED_AUTHENTICATED_DML[table].split(", ")
+                        documented_dml[table].split(", ")
                     )
                     for privilege in _ALL_TABLE_PRIVILEGES:
                         holds = connection.execute(
