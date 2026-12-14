@@ -940,13 +940,14 @@
           "frontend/package-lock.json",
           "frontend/next.config.ts",
           "frontend/.env.example",
-          "README.md"
+          "README.md",
+          "frontend/README.md"
         ]
       },
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it).",
+          "text": "Session handling uses the PKCE flow and keeps the whole Supabase session in an http-only, `SameSite=Lax`, `Secure` cookie, set through the library's own cookie options; the session is refreshed in `frontend/src/proxy.ts` and no Supabase client runs in the browser. No Supabase token is ever written to `localStorage`, a URL or a cookie that page scripts can read (a test walks the auth module and asserts it, and reads every cookie the application sets).",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --import tsx --test tests/wo08_session.test.ts",

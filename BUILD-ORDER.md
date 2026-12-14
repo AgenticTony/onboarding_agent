@@ -367,7 +367,7 @@ Owner steps (not buildable by a session):
 
 The browser talks to one origin only. A route handler forwards same-origin `/api` calls to the FastAPI service with the session the server holds, so no token is ever readable by page scripts and the API needs no cross-origin configuration. The stream for the interview passes through the same bridge unchanged.
 
-- **Session.** `@supabase/ssr`, PKCE flow: refresh token in an http-only same-site cookie, access token in server memory, refreshed through a server route.
+- **Session.** `@supabase/ssr`, PKCE flow: the whole Supabase session in an http-only, `SameSite=Lax`, `Secure` cookie, refreshed in the proxy; no Supabase client runs in the browser.
 - **Bridge.** One catch-all route under `/api/[...path]` with a path and method allowlist, the backend address from a server-only setting, response bodies streamed through.
 - **Shells.** An admin layout and a client layout, both gated on the server.
 
@@ -375,14 +375,14 @@ The browser talks to one origin only. A route handler forwards same-origin `/api
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 Session handling uses the PKCE flow with only the refresh token in an http-only same-site cookie and the access token in server memory, refreshed through a server route (the build follows the current `@supabase/ssr` guide for that split and records how in the execution record); no Supabase token is ever written to `localStorage`, a URL or a client-readable cookie (a test walks the auth module and asserts it). *(check: `cd frontend && node --import tsx --test tests/wo08_session.test.ts`)*
+- AC-1 Session handling uses the PKCE flow and keeps the whole Supabase session in an http-only, `SameSite=Lax`, `Secure` cookie, set through the library's own cookie options; the session is refreshed in `frontend/src/proxy.ts` and no Supabase client runs in the browser. No Supabase token is ever written to `localStorage`, a URL or a cookie that page scripts can read (a test walks the auth module and asserts it, and reads every cookie the application sets). *(check: `cd frontend && node --import tsx --test tests/wo08_session.test.ts`)*
 - AC-2 `/auth/callback` exchanges the `code` for a session and redirects only to a relative `next` path on the same origin; an absolute, protocol-relative or off-site `next` falls back to `/`. *(check: `cd frontend && node --import tsx --test tests/wo08_callback.test.ts`)*
 - AC-3 The bridge forwards to the backend named by `PORTAL_API_BASE_URL` (server-only), attaches the server-side access token, streams the response body through unchanged (server-sent events included) and refuses any path or method outside its allowlist with 404. Tests cover `..`, encoded slashes, an absolute URL and a foreign host: the bridge is never an open proxy. *(check: `cd frontend && node --import tsx --test tests/wo08_bridge.test.ts`)*
 - AC-4 The admin shell and the client shell gate on the server: no session redirects to `/login` or to the invitation sign-in, a session without membership gets a clear no-access page, and each shell has loading and error states. *(check: `cd frontend && node --import tsx --test tests/wo08_shells.test.ts`)*
 - AC-5 Internal users sign in with a magic link; sign-out clears the session on the server and the cookie. Every call goes through one `apiFetch()` helper that adds the request id, maps backend errors to typed errors (401, 403, 409, 422, 429) and shows a message from the i18n dictionary. *(check: `cd frontend && node --import tsx --test tests/wo08_apifetch.test.ts`)*
 - AC-6 Every state-changing bridge route requires the `Origin` header to equal the deployment origin; a missing or different origin on a POST is refused with 403. *(check: `cd frontend && node --import tsx --test tests/wo08_origin.test.ts`)*
 
-**Scope:** `frontend/src/lib/supabase/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/lib/utils/**`, `frontend/src/proxy.ts`, `frontend/src/app/auth/**`, `frontend/src/app/login/**`, `frontend/src/app/api/**`, `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/shell/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/.env.example`, `README.md`
+**Scope:** `frontend/src/lib/supabase/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/lib/utils/**`, `frontend/src/proxy.ts`, `frontend/src/app/auth/**`, `frontend/src/app/login/**`, `frontend/src/app/api/**`, `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/shell/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/next.config.ts`, `frontend/.env.example`, `README.md`, `frontend/README.md`
 
 **Dependencies added:** `npm:@supabase/ssr`, `npm:@supabase/supabase-js`, `npm:react-hook-form`, `npm:zod`, `npm:@hookform/resolvers`, `npm:jsdom`
 

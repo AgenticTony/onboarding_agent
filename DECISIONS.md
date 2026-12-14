@@ -133,7 +133,7 @@ One record per decision that shaped the product: what was decided, why, and what
 
 ### ADR-010 — The browser talks to one origin
 
-**Status:** decided 2026-12-13.
+**Status:** decided 2026-12-13 · **Amended by:** ADR-031 (where the session is stored).
 
 **Decision.** All calls from the browser go to the Next.js origin. A route handler forwards them to the API with the session the server holds, against a path and method allowlist. The refresh token is an http-only cookie; the access token stays in server memory.
 
@@ -328,3 +328,13 @@ One record per decision that shaped the product: what was decided, why, and what
 **Because.** With `dev` as the default, a deployment that forgets the variable boots in development mode: the API reference is served, and later, when settings are required in production, none of them is enforced. The WO-02 session raised this as its call; the side that fails loudly is the one that treats an unset environment as production.
 
 **Consequences.** A developer sets `PORTAL_ENV=dev` in `backend/.env` to run locally; the README says so. The production image serves no API reference unless told to.
+
+### ADR-031 — The whole session lives in an http-only cookie
+
+**Status:** decided 2026-12-14 · **Amends:** ADR-010.
+
+**Decision.** The Supabase session is kept whole, access token and refresh token, in one http-only, `SameSite=Lax`, `Secure` cookie, set through the library's own cookie options and refreshed in the Next.js proxy. No Supabase client runs in the browser. The split ADR-010 describes, refresh token in the cookie and access token in server memory, is not built.
+
+**Because.** Supabase's documentation has no guide for that split. It describes http-only cookies as "limited support", to be had by replacing the client's storage on the server, and its documented Next.js setup keeps the whole session in cookies and refreshes it in the proxy. The split would depend on the library's internal session format, and on Vercel every cold server instance would have to refresh before it could act. Page scripts still cannot read any token. The owner chose this on 2026-12-14, before WO-08 started.
+
+**Consequences.** WO-08 AC-1 and ARCHITECTURE.md §9 say so. `SameSite=Lax` is required, not optional: the sign-in link arrives as a navigation from an email, and the PKCE verifier cookie must travel with it. ADR-010's other decisions, one origin and the bridge, stand.
