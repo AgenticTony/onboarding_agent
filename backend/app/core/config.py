@@ -71,6 +71,14 @@ class Settings(BaseSettings):
     # verifier itself fails closed on an unset or plain-HTTP value
     # instead of boot failing here.
     supabase_url: str | None = None
+    # The Supabase service key (WO-06): the server-side secret — the
+    # legacy service_role JWT or a new sb_secret_ key — the bootstrap
+    # command's Admin API seam authenticates with. The name says
+    # "service", never "publishable": the anon/publishable key grants
+    # nothing on the Admin API. Like supabase_url it is deliberately
+    # NOT required in production at boot: only the CLI reads it, and
+    # it fails closed there, before any write, when unset.
+    supabase_service_key: str | None = None
 
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.

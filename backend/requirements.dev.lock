@@ -5,6 +5,8 @@ anyio==4.16.0
 cffi==2.1.1
 click==8.5.1
 cryptography==51.0.1
+dnspython==2.9.2
+email-validator==2.4.0
 fastapi==0.168.0
 h11==0.16.0
 httpcore2==2.18.1

@@ -17,10 +17,15 @@
 # access tokens; cryptography (Apache-2.0 OR BSD-3-Clause) supplies the
 # asymmetric key handling PyJWT needs for ES256/RS256 and is also what
 # the tests use to mint key pairs in memory. Both permissive (ADR-008).
+#
+# Email validation (WO-06): email-validator (Unlicense, public domain)
+# backs pydantic's EmailStr wherever a route accepts an email address.
+# It pulls dnspython (ISC) for its deliverability checks; permissive.
 fastapi>=0.168,<1
 httpx2>=2.18,<3
 pydantic>=2.14,<3
 pydantic-settings>=2.16,<3
+email-validator>=2.2,<3
 uvicorn>=0.56,<1
 alembic>=1.20,<2
 psycopg>=3.3,<4
