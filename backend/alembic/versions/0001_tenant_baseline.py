@@ -2,7 +2,10 @@
 
 Creates the six tables of WO-04 S1 with every index and constraint, then
 applies the row-level-security package in the same upgrade, so no
-revision of this database ever leaves a tenant table unprotected.
+revision of this database ever leaves a tenant table unprotected. The
+package is the live registry: whatever modules it holds when this
+revision runs are what a fresh database converges to — since WO-04 S2
+that includes the member policies.
 
 Revision ID: 0001
 Revises:

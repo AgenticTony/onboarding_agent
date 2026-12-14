@@ -13,7 +13,12 @@ exists (WO-04 S2 adds those, each in its own module):
   everything on new ``public`` tables, ``TRUNCATE`` included, and
   ``TRUNCATE`` is not subject to row-level security — then ``ENABLE ROW
   LEVEL SECURITY`` and ``FORCE ROW LEVEL SECURITY`` on every foundation
-  table that exists at the time it runs.
+  table that exists at the time it runs, and the same fail-closing of
+  Alembic's own ``public.alembic_version`` whenever it exists;
+* a guarded ``GRANT authenticated TO`` the migration role, so a
+  non-superuser login role (hosted Supabase's ``postgres`` shape) can
+  run the ``SET LOCAL ROLE authenticated`` every request transaction
+  opens with — skipped where the membership already exists.
 
 The result is fail-closed: with no grant to ``authenticated`` and no
 policies, no role sees any row — exactly the state S1 must leave the
@@ -91,6 +96,7 @@ def apply(connection: Connection) -> None:
     _provision_auth_schema(connection)
     _provision_auth_uid(connection)
     _grant_auth_access(connection)
+    _ensure_authenticated_membership(connection)
     existing = _public_tables(connection)
     for table in TABLES:
         if table not in existing:
@@ -100,6 +106,59 @@ def apply(connection: Connection) -> None:
             continue
         for statement in table_statements(table):
             connection.execute(text(statement))
+    _fail_closed_alembic_version(connection, existing)
+
+
+def _ensure_authenticated_membership(connection: Connection) -> None:
+    """Give a non-superuser migration role the ``SET ROLE`` membership.
+
+    ``SET LOCAL ROLE authenticated`` — what every request transaction
+    runs — is refused for a login role that is neither superuser nor a
+    member of ``authenticated``. Hosted Supabase's ``postgres`` already
+    holds the membership, and a superuser needs none, so the grant runs
+    only for a non-superuser role that lacks it; a deployment whose
+    migration role cannot take the grant fails loudly here instead of
+    failing every request session later.
+
+    Args:
+        connection: The migration's connection.
+    """
+    rolname = connection.execute(text("SELECT current_user")).scalar_one()
+    superuser, member = connection.execute(text(
+        "SELECT r.rolsuper, pg_has_role(:role, 'authenticated', 'MEMBER')"
+        " FROM pg_roles r WHERE r.rolname = :role"
+    ), {"role": rolname}).one()
+    if not superuser and not member:
+        connection.execute(text(f'GRANT authenticated TO "{rolname}"'))
+
+
+def _fail_closed_alembic_version(
+        connection: Connection, existing: set[str]) -> None:
+    """Fail ``alembic_version`` closed when it exists.
+
+    Alembic's own bookkeeping table is not application data — it stays
+    outside the ORM metadata and this module's ``TABLES`` — but it sits
+    in ``public``, where Supabase's default privileges would hand
+    ``anon`` and ``authenticated`` every privilege on it, ``TRUNCATE``
+    included. A client rewriting the migration stamp is a deployment
+    hazard, so the table is revoked from every client role and forced
+    under row-level security with no policy at all: client roles see
+    nothing, while the migration role — the owner, with ``BYPASSRLS``
+    on the deployments this package targets — keeps managing it.
+
+    Args:
+        connection: The migration's connection.
+        existing: The tables that exist in ``public`` right now.
+    """
+    if "alembic_version" not in existing:
+        return
+    for statement in (
+        'REVOKE ALL ON TABLE public."alembic_version"'
+        " FROM anon, authenticated, PUBLIC",
+        'ALTER TABLE public."alembic_version" ENABLE ROW LEVEL SECURITY',
+        'ALTER TABLE public."alembic_version" FORCE ROW LEVEL SECURITY',
+    ):
+        connection.execute(text(statement))
 
 
 def _grant_auth_access(connection: Connection) -> None:

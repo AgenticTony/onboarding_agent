@@ -10,10 +10,13 @@ module's ``TABLES``. ``declared_tables()`` is the union, and
 table — together they let a source-level test prove that every table in
 the ORM metadata is declared by exactly the registered modules.
 
-S1 ships only the foundation module: context provisioning plus the
-fail-closed REVOKE/ENABLE/FORCE on the six foundation tables. It grants
-nothing to ``authenticated`` and defines no policies yet; S2's modules
-add those for organisation members and project members.
+The foundation module (S1) provisions the Supabase-compatible context
+and fails every foundation table closed: REVOKE, ENABLE, FORCE. The
+member-policy module (S2) attaches to the same six tables — the
+foundation stays first in the registry, so fail-closed ownership never
+moves — and adds the ``authenticated`` DML grants, the private-schema
+``SECURITY DEFINER`` helpers and the per-table member policies of
+``ARCHITECTURE.md`` §4.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from typing import Protocol
 
 from sqlalchemy.engine import Connection
 
-from app.core.rls import foundation
+from app.core.rls import foundation, member_policies
 
 
 class PolicyModule(Protocol):
@@ -49,9 +52,11 @@ class PolicyModule(Protocol):
         """
 
 
-# One module per group of tenant tables; S2 appends the member-policy
-# module here, one line, without touching this module's files.
-RLS_MODULES: tuple[PolicyModule, ...] = (foundation,)
+# One module per group of tenant tables. The foundation module stays
+# first: fail_closed_statements routes to the first module that
+# declares a table, and fail-closed ownership of the foundation tables
+# is the foundation module's to keep.
+RLS_MODULES: tuple[PolicyModule, ...] = (foundation, member_policies)
 
 
 def declared_tables() -> frozenset[str]:
