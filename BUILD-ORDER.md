@@ -513,7 +513,7 @@ One door to the language model. Every call names why it is being made, which mod
 - AC-6 Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `PORTAL_RUN_LLM_SMOKE=1` is skipped by default.
 - AC-7 *(manual check)* Set a monthly spend limit on the Anthropic workspace and keep the key only in the local environment file and the deployment's secret store.
 
-**Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`, `backend/scripts/update_prompt_manifest.py`
+**Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/models/tenants.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`, `backend/scripts/update_prompt_manifest.py`
 
 **Dependencies added:** `pypi:anthropic`
 
