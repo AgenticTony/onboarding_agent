@@ -49,10 +49,13 @@ Configuration is one `Settings` class with the `PORTAL_` prefix: unknown keys ar
 | Setting | What it is for |
 |---|---|
 | `PORTAL_SUPABASE_SERVICE_KEY` | The server-side service key (`service_role` or `sb_secret_`), read only by the bootstrap command. Never the publishable key. |
+| `PORTAL_INVITATION_URL_BASE` | The public base of invitation links: a bare origin such as `https://app.example.com`, with no path, query or fragment. It is not validated. Unset or blank, creating an invitation answers 503 and writes nothing. |
+| `PORTAL_INVITATION_DEFAULT_EXPIRY_DAYS` | The expiry, in whole days, of an invitation created without one. Default 14; must be 1 to 90. |
 | `PORTAL_LLM_PROVIDER` | `anthropic` or `fake`. The default is `fake`, which the application refuses in production. |
 | `PORTAL_ANTHROPIC_API_KEY` | The model provider's key. The SDK's own `ANTHROPIC_API_KEY` is never read. |
 | `PORTAL_ANTHROPIC_BASE_URL` | A bare HTTPS origin, scheme and host only. The SDK reads its own `ANTHROPIC_BASE_URL` when none is passed, so the application always passes this one. |
 | `PORTAL_ANTHROPIC_MAX_RETRIES`, `PORTAL_ANTHROPIC_TIMEOUT_SECONDS` | The SDK client's retry budget and overall timeout. Defaults 2 and 120. |
+| `PORTAL_DEBUG` | Debug mode, off by default. No code reads it yet; WO-27 makes a production boot refuse to start with it set. |
 | `PORTAL_RUN_LLM_SMOKE` | `1` opts the live smoke test in. It is skipped by default and never runs in CI. |
 
 The first organisation and its owner are created from a terminal, never over HTTP, because nothing exists yet that could authorise the call:
