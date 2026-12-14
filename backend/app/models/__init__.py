@@ -1,0 +1,32 @@
+"""Every ORM model, imported so one metadata sees every table.
+
+Alembic's ``target_metadata`` is ``Base.metadata``; a model module that
+is not imported here does not exist as far as the migrations are
+concerned. Later orders add their model modules here, one import line
+each.
+"""
+
+from __future__ import annotations
+
+from app.models.base import Base, TenantBase, TimestampMixin, utcnow
+from app.models.tenants import (
+    AuditEvent,
+    Client,
+    Organisation,
+    OrgMember,
+    Project,
+    ProjectMember,
+)
+
+__all__ = [
+    "AuditEvent",
+    "Base",
+    "Client",
+    "OrgMember",
+    "Organisation",
+    "Project",
+    "ProjectMember",
+    "TenantBase",
+    "TimestampMixin",
+    "utcnow",
+]
