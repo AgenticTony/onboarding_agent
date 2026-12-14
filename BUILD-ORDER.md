@@ -54,13 +54,13 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step open) |
 | **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | merged 2026-12-14 (PR #10) |
-| **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | not started |
+| **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | in progress (S1 merged, PR #13; S2 not started) |
 | **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration | M | not started |
 | **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | not started |
 | **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | not started |
 | **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08 | auth, privacy | M | not started |
-| **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | in progress (S1 merged, PR #9; S2 not started) |
-| **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | not started |
+| **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
+| **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | in progress (S1 merged, PR #14; S2 not started) |
 | **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | not started |
 | **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service | M | not started |
 | **WO-15** | [Client interview screen](#wo-15--client-interview-screen) | 2 | build | M1 | WO-10, WO-14 | — | M | not started |
@@ -317,7 +317,7 @@ The internal surface the dashboard is built on: who belongs to the organisation,
 - AC-5 Creating an invitation for a project and email pair revokes that pair's earlier pending invitations and moves the project to `invited`; it returns 409 for an archived project. `POST .../invitations/{id}/revoke` sets `revoked_at` and is idempotent; `GET .../invitations` never returns token material.
 - AC-6 Postgres-only: invitations, organisation members and audit events are unreadable through a project member's request session even with a direct unscoped query, and another organisation's member gets zero rows.
 
-**Scope:** `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/audit/**`, `backend/app/cli/**`, `backend/app/cli.py`, `backend/app/integrations/__init__.py`, `backend/app/integrations/supabase_admin.py`, `backend/app/api/**`, `backend/app/main.py`, `backend/app/core/config.py`, `backend/app/models/invitations.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`
+**Scope:** `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/audit/**`, `backend/app/cli/**`, `backend/app/cli.py`, `backend/app/integrations/__init__.py`, `backend/app/integrations/supabase_admin.py`, `backend/app/api/**`, `backend/app/main.py`, `backend/app/core/config.py`, `backend/app/models/invitations.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`
 
 **Dependencies added:** `pypi:email-validator`
 
@@ -508,12 +508,12 @@ One door to the language model. Every call names why it is being made, which mod
 - AC-1 One `LLMClient` protocol with two implementations behind a registry chosen by `PORTAL_LLM_PROVIDER`: `anthropic` through the official SDK and `fake` with scripted responses (the default in tests); production boot refuses `fake`.
 - AC-2 Every call names a purpose from a closed registry (interview reply, extraction, gap analysis, follow-up generation, complexity assessment, PRD narrative, document grounding, image description); each purpose pins its model, effort, output schema and token budget in one table.
 - AC-3 Structured output is validated before use: a response that does not parse against the purpose's schema is a typed error that callers handle; it is never partially applied, silently repaired or logged with its content. Timeouts, 429 and 5xx get bounded retries with back-off that honours `Retry-After`, and a refusal stop reason is its own outcome.
-- AC-4 Prompt templates are files with a content hash; every `ai_calls` row stores provider, model, purpose, prompt version, token counts, latency and outcome but no prompt or response content. `backend/tests/test_llm_prompt_pins.py` compares the templates with the committed manifest and fails on a silent prompt edit.
+- AC-4 Prompt templates are files with a content hash; every `ai_calls` row stores provider, model, purpose, prompt version, token counts, latency and outcome but no prompt or response content. `backend/scripts/update_prompt_manifest.py` is the one script that writes the manifest, and `backend/tests/test_llm_prompt_pins.py` compares the templates with it and fails on a silent prompt edit.
 - AC-5 Spend guards: each organisation has a monthly token and cost budget; when the ledger's month total reaches it, calls fail with a typed `budget_exhausted` error before any request is sent, and a process-wide gate caps calls in flight with reserved slots for interactive purposes.
 - AC-6 Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `PORTAL_RUN_LLM_SMOKE=1` is skipped by default.
 - AC-7 *(manual check)* Set a monthly spend limit on the Anthropic workspace and keep the key only in the local environment file and the deployment's secret store.
 
-**Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`
+**Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`, `backend/scripts/update_prompt_manifest.py`
 
 **Dependencies added:** `pypi:anthropic`
 

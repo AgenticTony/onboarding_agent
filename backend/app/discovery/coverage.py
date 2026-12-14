@@ -4,8 +4,8 @@
 (``ARCHITECTURE.md`` §5): it reads nothing but its arguments, reaches
 no database, no model and no global state, and returns a frozen
 snapshot that names the framework version it was computed against. The
-interview's completion gate is a fact this module computes, not a
-feeling a model reports.
+completion gate is a fact the package computes, not a feeling a model
+reports: it lives in :mod:`app.discovery.planner`.
 
 Slot states, exactly and in order of precedence:
 

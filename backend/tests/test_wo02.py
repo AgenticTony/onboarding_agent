@@ -358,8 +358,11 @@ def test_ac_6_json_logging_once_with_request_id(
     for line in lines:
         assert "request_id" in line
 
-    # boot configures logging once: two factory calls leave one root handler
+    # boot configures logging once: two factory calls leave one root handler.
+    # The root level is saved with the handlers: boot sets it to INFO, and
+    # leaving it there would change every later test that captures at DEBUG.
     saved = root.handlers[:]
+    saved_level = root.level
     try:
         root.handlers.clear()
         create_app()
@@ -371,6 +374,7 @@ def test_ac_6_json_logging_once_with_request_id(
         assert handler.stream is sys.stdout
     finally:
         root.handlers[:] = saved
+        root.setLevel(saved_level)
 
 
 def test_boot_refuses_unknown_portal_variable(

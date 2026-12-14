@@ -688,6 +688,7 @@
           "backend/app/main.py",
           "backend/app/core/config.py",
           "backend/app/models/invitations.py",
+          "backend/app/models/__init__.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
@@ -1393,7 +1394,8 @@
           "backend/alembic/**",
           "backend/tests/**",
           "backend/requirements*",
-          "backend/app/core/config.py"
+          "backend/app/core/config.py",
+          "backend/scripts/update_prompt_manifest.py"
         ]
       },
       "acceptance": [
@@ -1423,7 +1425,7 @@
         },
         {
           "id": "AC-4",
-          "text": "Prompt templates are files with a content hash; every `ai_calls` row stores provider, model, purpose, prompt version, token counts, latency and outcome but no prompt or response content. `backend/tests/test_llm_prompt_pins.py` compares the templates with the committed manifest and fails on a silent prompt edit.",
+          "text": "Prompt templates are files with a content hash; every `ai_calls` row stores provider, model, purpose, prompt version, token counts, latency and outcome but no prompt or response content. `backend/scripts/update_prompt_manifest.py` is the one script that writes the manifest, and `backend/tests/test_llm_prompt_pins.py` compares the templates with it and fails on a silent prompt edit.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo12.py::test_ac_4"
