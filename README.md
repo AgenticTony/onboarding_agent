@@ -44,7 +44,24 @@ cd backend && .venv/bin/uvicorn app.main:app --reload
 
 Configuration is one `Settings` class with the `PORTAL_` prefix: unknown keys are refused, and a misspelled `PORTAL_*` variable stops boot, naming the variable and the nearest setting. `PORTAL_ENV` defaults to `production` and fails closed — `dev` is opted in through `backend/.env` (copy it from `backend/.env.example`) and `test` belongs to the suite alone. Variables owned by other tools (`ANTHROPIC_API_KEY`, `SENTRY_DSN`, `RENDER_GIT_BRANCH`, `NEXT_TELEMETRY_DISABLED`) keep their names.
 
-`PORTAL_SUPABASE_URL` is the Supabase project URL (`https://<project>.supabase.co`). The authenticated routes under `/api/v1` verify access tokens against that project's JWKS, so without it they answer 503. It is not required at boot yet; WO-30 adds it to the production checklist.
+`PORTAL_SUPABASE_URL` is the Supabase project URL (`https://<project>.supabase.co`). The authenticated routes under `/api/v1` verify access tokens against that project's JWKS, so without it they answer 503. None of the settings below is required at boot yet; WO-30 adds them to the production checklist, and each fails closed where it is used.
+
+| Setting | What it is for |
+|---|---|
+| `PORTAL_SUPABASE_SERVICE_KEY` | The server-side service key (`service_role` or `sb_secret_`), read only by the bootstrap command. Never the publishable key. |
+| `PORTAL_LLM_PROVIDER` | `anthropic` or `fake`. The default is `fake`, which the application refuses in production. |
+| `PORTAL_ANTHROPIC_API_KEY` | The model provider's key. The SDK's own `ANTHROPIC_API_KEY` is never read. |
+| `PORTAL_ANTHROPIC_BASE_URL` | A bare HTTPS origin, scheme and host only. The SDK reads its own `ANTHROPIC_BASE_URL` when none is passed, so the application always passes this one. |
+| `PORTAL_ANTHROPIC_MAX_RETRIES`, `PORTAL_ANTHROPIC_TIMEOUT_SECONDS` | The SDK client's retry budget and overall timeout. Defaults 2 and 120. |
+| `PORTAL_RUN_LLM_SMOKE` | `1` opts the live smoke test in. It is skipped by default and never runs in CI. |
+
+The first organisation and its owner are created from a terminal, never over HTTP, because nothing exists yet that could authorise the call:
+
+```bash
+cd backend && python -m app.cli bootstrap-owner --email <owner> --org "<organisation name>"
+```
+
+It needs `PORTAL_SUPABASE_URL` and `PORTAL_SUPABASE_SERVICE_KEY`, and it refuses before any write when the key is unset. It is idempotent: running it twice changes nothing.
 
 The database is `PORTAL_DATABASE_URL`: SQLite for local development (`sqlite:///./dev.db` in the example environment), Postgres in production, where it is required — a production boot without it fails, naming the setting. Migrations are Alembic; the policy package (fail-closed revoke, then the member policies) is applied by the migrations through the one `apply_rls` entry point — which the Postgres trap tests also re-apply to keep a warm test database honest:
 

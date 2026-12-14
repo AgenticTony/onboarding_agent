@@ -199,6 +199,10 @@ An item that fails is dropped and counted, never stored. Status is then assigned
 
 `plan_next(coverage, recent_slots, findings)` decides what the next question is about: open contradictions first, then uncovered essential slots, then partial areas, never a slot covered in the last two turns. The model phrases the question in the project's language and nothing more.
 
+The plan is pure and deterministic. It names the slots to address, the open findings the reply must raise (a contradiction first, then a clarification), and the slots it must not ask again. A slot is protected when the coverage snapshot says it is `covered` and it appears in `recent_slots`. **`recent_slots` carries exactly the slot ids the preceding turn targeted**, so "the last two turns" means the exchange being planned together with the turn before it; a slot targeted two or more turns ago is eligible again. A `partial` slot is never protected, because it is not settled. The rule is membership: passing more than the previous turn's targets protects every covered slot named, which fails safe. The interview API (WO-14) passes the previous plan's slots and nothing else.
+
+`can_complete(coverage, findings)` is the single completion gate: true only when every essential slot is `covered` or `unresolved` and no `contradiction` finding is open. No other finding type blocks, an open `missing_essential` finding included, because coverage is the authority on what is missing. Both functions refuse anything that is not a validated finding record, so a database row passed straight in stops the call instead of being ignored.
+
 ### Languages
 
 The interface and the interview ship in English and Swedish (ADR-015). A project has one interview language; Swedish replies keep English technical terms as the client said them (WO-20).
