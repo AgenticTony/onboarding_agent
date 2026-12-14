@@ -102,7 +102,7 @@ PRD.md  ARCHITECTURE.md  BUILD-ORDER.md  DECISIONS.md  CLAUDE.md   the plan
 .factory/        the work orders as a machine contract and the project adapter
 scripts/         check_queue_sync.py: keeps the build order and the contract equal
 backend/         FastAPI service: app factory, settings, JSON logging, error shape, database core and row-level security
-frontend/        Next.js application: App Router, design tokens, primitives, i18n, Vercel config
+frontend/        Next.js application: App Router, design tokens, primitives, i18n, Vercel config; http-only session cookie, server-side API bridge, gated admin and client shells
 voice/           LiveKit voice agent (from M2)
 docs/  legal/  ops/   created by the work orders that need them
 ```

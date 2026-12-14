@@ -1,19 +1,22 @@
 import type { NextConfig } from "next";
+import { validateApiBaseUrl } from "./src/lib/utils/settings";
 
 /**
- * The application's one server-only setting.
+ * The application's server-only settings, validated at boot.
  *
- * `PORTAL_API_BASE_URL` is where the server-side API bridge will forward
- * same-origin `/api/*` calls (WO-08). It is never exposed to the browser:
- * nothing in this project may carry the `NEXT_PUBLIC_` prefix. Failing
- * fast here — at build and boot, not at first request — follows ADR-026:
- * a missing deployment setting is an error, not a silent default.
+ * `PORTAL_API_BASE_URL` is where the server-side API bridge forwards
+ * same-origin `/api/*` calls. It is never exposed to the browser: nothing
+ * in this project may carry the `NEXT_PUBLIC_` prefix. Failing fast here —
+ * at build and boot, not at first request — follows ADR-026: a missing or
+ * malformed deployment setting is an error, not a silent default. A
+ * production build additionally refuses `http://`, because a production
+ * deployment talking plaintext to its backend is a misconfiguration.
  */
-if (!process.env.PORTAL_API_BASE_URL) {
-  throw new Error(
-    "PORTAL_API_BASE_URL is not set. Copy frontend/.env.example to frontend/.env.local and set it. " +
-      "It is server-only: the backend address is never exposed to the browser.",
-  );
+const apiBase = validateApiBaseUrl(process.env.PORTAL_API_BASE_URL, {
+  production: process.env.NODE_ENV === "production",
+});
+if (!apiBase.ok) {
+  throw new Error(apiBase.reason);
 }
 
 const nextConfig: NextConfig = {

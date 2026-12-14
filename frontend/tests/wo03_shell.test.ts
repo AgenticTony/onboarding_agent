@@ -286,11 +286,16 @@ test("no NEXT_PUBLIC_ variable and no next/font/google import", () => {
     src
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/(^|[^:'"`])\/\/.*$/gm, "$1");
+  // WO-08: `src/lib/api/` is the one place that may call fetch — the API
+  // bridge and `apiFetch()`. Its own test scans the same rule for all
+  // of src/ (tests/wo08_apifetch.test.ts).
+  const apiDir = join(SRC, "lib", "api");
   for (const file of [...walk(SRC), join(APP_ROOT, "next.config.ts")]) {
     const src = stripComments(readFileSync(file, "utf8"));
     assert.ok(!src.includes("NEXT_PUBLIC_"), `${file} references NEXT_PUBLIC_`);
     assert.ok(!src.includes("next/font/google"), `${file} imports next/font/google`);
     assert.ok(!src.includes("googleapis"), `${file} references googleapis`);
-    assert.ok(!src.includes("fetch("), `${file} calls fetch (no data fetching in this order)`);
+    if (file.startsWith(`${apiDir}/`)) continue;
+    assert.ok(!src.includes("fetch("), `${file} calls fetch outside src/lib/api/`);
   }
 });

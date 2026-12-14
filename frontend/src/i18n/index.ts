@@ -9,8 +9,15 @@
  * these dictionaries.
  */
 import { home } from "./en/home";
+import { login } from "./en/login";
+import { auth, signInRoute, signOutRoute } from "./en/auth";
+import { shell } from "./en/shell";
+import { apiErrors } from "./en/api-errors";
+import { bridge } from "./en/bridge";
 
-export const dictionaries = { en: { home } } as const;
+export const dictionaries = {
+  en: { home, login, auth, signInRoute, signOutRoute, shell, apiErrors, bridge },
+} as const;
 
 export type Locale = keyof typeof dictionaries;
 export type Dictionary = (typeof dictionaries)["en"];

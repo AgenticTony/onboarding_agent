@@ -7,10 +7,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "PORTAL_API_BASE_URL=${PORTAL_API_BASE_URL:-http://api.test} next typegen && tsc --noEmit --noUnusedLocals --noUnusedParameters",
+    "typecheck": "PORTAL_API_BASE_URL=${PORTAL_API_BASE_URL:-https://api.test} next typegen && tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "test": "node --import tsx tests/run.ts"
   },
   "dependencies": {
+    "@hookform/resolvers": "7.0.17",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.120.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.91.0",
@@ -18,7 +21,9 @@
     "radix-ui": "1.8.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tailwind-merge": "3.7.3"
+    "react-hook-form": "7.93.0",
+    "tailwind-merge": "3.7.3",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
@@ -27,6 +32,7 @@
     "@types/react-dom": "19.3.0",
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.1",
+    "jsdom": "31.3.0",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.16",
     "typescript": "5.9.3"
