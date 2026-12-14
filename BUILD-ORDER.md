@@ -52,7 +52,7 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-01** | [Decision: interface and interview languages for M1](#wo-01--decision-interface-and-interview-languages-for-m1) | 0 | owner_only | M1 | — | — | S | done 2026-12-13 |
 | **WO-02** | [Backend walking skeleton](#wo-02--backend-walking-skeleton) | 1 | build | M1 | WO-00 | privacy, new_dependency, deploy | M | merged 2026-12-14 (PR #4) |
 | **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step open) |
-| **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | in progress (S1) |
+| **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | not started |
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | not started |
 | **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration | M | not started |
@@ -264,6 +264,8 @@ Tenant isolation is the property the product must never lose, so it is enforced 
 
 - S1 — ORM base, the six tenant tables, Alembic baseline, test database guard (AC-1, AC-6, AC-7)
 - S2 — The two session factories and the policy package with its trap tests (AC-2, AC-3, AC-4, AC-5, AC-8)
+
+**Execution record — 2026-12-14.** Merged as two pull requests: S1 in PR #6 (`cb4ee23`) and S2 in PR #7 (`fce273c`). Built in three review rounds per slice; 32 tests on the Postgres leg, 0 skipped, with the CI guard refusing a skip. Deviations from the order: `organisations` is the tenant root and carries no `organisation_id`; children reference parents through composite same-organisation foreign keys, because foreign-key checks bypass row-level security; `alembic_version` is revoked and forced under row-level security; every migration applies the whole live policy package, so revision `0001` converges on the full package on a fresh database and `0002` exists for a pre-existing one. Carried forward: the service login needs `BYPASSRLS` and membership in `authenticated` (provisioned for a non-superuser role, verified on a non-superuser shape); `GRANT USAGE ON SCHEMA public TO authenticated` runs unguarded and must be guarded if a migration role without that grant is ever used; the models define no ORM relationships, so multi-table seeds flush one dependency level at a time; the engine lock and connection pool are not proven under concurrent load; hosted Supabase was simulated, not contacted.
 
 **Out of scope:**
 
@@ -477,7 +479,7 @@ The part of the engine that holds no model and no database: what must be discove
 - AC-5 `can_complete(coverage, findings)` is true only when every essential slot is `covered` or `unresolved` and no contradiction finding is open; it is the single completion gate and a source-level test proves the interview API calls no other.
 - AC-6 Requirements, evidence links, findings and open questions are tenant tables with policies in the policy package: a project member reads those of their project and updates only the confirmation columns; an organisation member has full access inside their organisation (Postgres-only).
 
-**Scope:** `backend/app/discovery/framework/**`, `backend/app/discovery/coverage.py`, `backend/app/discovery/statuses.py`, `backend/app/discovery/planner.py`, `backend/app/models/requirements.py`, `backend/app/models/findings.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`
+**Scope:** `backend/app/discovery/framework/**`, `backend/app/discovery/coverage.py`, `backend/app/discovery/statuses.py`, `backend/app/discovery/planner.py`, `backend/app/discovery/__init__.py`, `backend/app/models/requirements.py`, `backend/app/models/findings.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`
 
 **Slices** (one session builds one):
 
