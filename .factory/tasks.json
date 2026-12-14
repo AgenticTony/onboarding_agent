@@ -682,6 +682,7 @@
           "backend/app/audit/**",
           "backend/app/cli/**",
           "backend/app/cli.py",
+          "backend/app/integrations/__init__.py",
           "backend/app/integrations/supabase_admin.py",
           "backend/app/api/**",
           "backend/app/main.py",
@@ -1387,6 +1388,7 @@
         "paths": [
           "backend/app/llm/**",
           "backend/app/models/ai_calls.py",
+          "backend/app/models/__init__.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
@@ -1526,6 +1528,7 @@
         "paths": [
           "backend/app/jobs/**",
           "backend/app/models/jobs.py",
+          "backend/app/models/__init__.py",
           "backend/app/discovery/extraction/**",
           "backend/app/discovery/validation/**",
           "backend/app/llm/prompts/**",

@@ -158,9 +158,13 @@ The engine is ordinary code. It holds no model and no database connection, so co
 
 The ten discovery areas of PRD §3, each with named slots marked essential or optional, and a `framework_version`. A released version is immutable; a change is a new version, and every coverage snapshot names the version it was computed with.
 
+Version 1 (`discovery/framework/v1.py`, WO-11 S1) holds ten areas and 45 slots. Each slot traces to one question in PRD §3, each essential slot names the requirement kind it produces, and the kinds are the eleven extraction kinds of PRD §4.1 plus `business_context` for the descriptive questions of §3.1. The PRD question about what would be useful but not essential is not a slot: it is the requirement's priority. The authority for the slot list is the framework module itself, whose `(slot, essential, kind)` triples are pinned by `test_wo11.py::test_ac_1`; change a slot there and in the pin together, never in this document alone.
+
 ### Coverage and completion
 
 `compute_coverage(framework, requirements, open_questions)` is pure: per area and per slot it returns `unaddressed`, `partial`, `covered` or `unresolved`, plus the missing essential slots. The interview may end when every essential slot is covered or explicitly unresolved and no contradiction is open.
+
+A slot is `covered` when a `confirmed` or `derived` requirement addresses it and no open clarification blocks it, and `partial` when an open clarification blocks it or only a `proposed` or `assumed` requirement addresses it. It is `unresolved` only when something explicitly marks it so and nothing blocks it: an open clarification re-opens it, which is what keeps coverage monotonic, since confirming a requirement can then lower nothing. A `rejected` requirement never counts. An area takes its weakest slot.
 
 ### Requirement statuses
 
@@ -178,6 +182,8 @@ The six statuses of PRD §4.2 with a closed transition table:
 | `rejected` | — | terminal |
 
 No code path lets a job or a model create or set a requirement to `confirmed`. An illegal transition raises and writes nothing.
+
+The table is enforced in two places. The transition table in `discovery/statuses.py` stops a job, and the database stops a client: a `BEFORE UPDATE` trigger on `requirements` and `open_questions` holds a project member to the confirmation columns, refuses any status a client may not set, and stamps who confirmed and when itself, so a client can neither edit a requirement's text nor name another person as its confirmer. An organisation writer on the request path and the service path are not restricted. This also means a client cannot mark a question `unresolved`: that is the organisation's judgement, and it feeds the completion gate.
 
 ### Extraction: what the model returns and what survives
 
@@ -203,7 +209,7 @@ Everything a client says or uploads is data. The model receives it wrapped in ex
 
 ### Findings and complexity
 
-Finding types are the seven of PRD §4.3. Missing essential slots come from the coverage engine; the six judgement types may be added by the model only with a verbatim quote and existing requirement ids. Each open finding becomes a follow-up question. The complexity level (1 to 4) is a label with reasons and cited requirement ids, stored as preliminary and never shown as a time or cost estimate.
+Finding types are the seven of PRD §4.3, and their ids follow its bullets in order: `missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `security_privacy_risk`, `unclear_boundary`. Missing essential slots come from the coverage engine; the six judgement types may be added by the model only with a verbatim quote and existing requirement ids. A project member has no access to the `findings` table at all. Each open finding becomes a follow-up question. The complexity level (1 to 4) is a label with reasons and cited requirement ids, stored as preliminary and never shown as a time or cost estimate.
 
 ---
 
@@ -296,7 +302,7 @@ Project status: `draft → invited → in_progress → discovery_complete → in
 - **Prompts.** Template files with a content hash. A manifest is updated through a script and a protected test pins it, so a silent prompt edit fails CI.
 - **Ledger.** Every call writes purpose, provider, model, prompt version, tokens, latency and outcome. No prompt or response content is stored.
 - **Guards.** A monthly token and cost budget per organisation stops calls before they are sent; a concurrency gate with reserved slots for interactive purposes.
-- **Residency.** The Claude API has an `inference_geo` request parameter for data residency; the only value seen in the documentation consulted is `"us"`, so an EU option is *verify* (WO-12). Until then, model inference is treated as a transfer outside the EU and is disclosed as such. Retention terms: [Anthropic's API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), not summarised here.
+- **Residency.** The Claude API takes an `inference_geo` request parameter. Its only values are `"global"` and `"us"`, and the only workspace geo is `"us"` (**checked** against the data-residency page on 2026-12-14; US-only inference costs 1.1× the standard rate). There is no EU option, so model inference is a transfer outside the EU. It is disclosed as such, and every `ai_calls` row records where inference ran, which the response reports in `usage.inference_geo`. Retention terms: [Anthropic's API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), not summarised here.
 
 ---
 
