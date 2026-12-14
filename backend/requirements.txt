@@ -7,8 +7,17 @@
 #
 # httpx2 (not httpx): starlette 1.10's test client is written against
 # httpx2, which carries the same API for our use.
+#
+# The database stack (WO-04): SQLAlchemy and Alembic are MIT; psycopg and
+# psycopg-binary are LGPL-3.0-only, permitted unmodified as dynamic
+# dependencies by ADR-008. psycopg-binary is the prebuilt libpq wheel —
+# no compiler needed on python:3.12-slim.
 fastapi>=0.168,<1
 httpx2>=2.18,<3
 pydantic>=2.14,<3
 pydantic-settings>=2.16,<3
 uvicorn>=0.56,<1
+alembic>=1.20,<2
+psycopg>=3.3,<4
+psycopg-binary>=3.3,<4
+sqlalchemy>=2.0,<3

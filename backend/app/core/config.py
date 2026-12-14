@@ -18,9 +18,10 @@ application never defines them under its own prefix.
 
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
-This order has none (no database, no authentication yet): the mechanism
-exists and is tested on a settings subclass, so a later order adds only a
-field and a name.
+None is required yet: the database setting exists (WO-04 S1) but nothing
+connects to it until the session factories of S2 make it required, and
+authentication is WO-05's. The mechanism exists and is tested on a
+settings subclass, so a later order adds only a field and a name.
 """
 
 from __future__ import annotations
@@ -57,6 +58,10 @@ class Settings(BaseSettings):
     env: Literal["dev", "test", "production"] = "production"
     debug: bool = False
     test_database_url: str | None = None
+    # The application database. WO-04 S1 adds the setting and the models;
+    # nothing connects to it yet, so it is not required in production
+    # until the session factories arrive in S2.
+    database_url: str | None = None
 
     # Names of settings that must not be None when PORTAL_ENV=production.
     # None yet in this order; later orders add names here.
