@@ -44,6 +44,8 @@ cd backend && .venv/bin/uvicorn app.main:app --reload
 
 Configuration is one `Settings` class with the `PORTAL_` prefix: unknown keys are refused, and a misspelled `PORTAL_*` variable stops boot, naming the variable and the nearest setting. `PORTAL_ENV` defaults to `production` and fails closed — `dev` is opted in through `backend/.env` (copy it from `backend/.env.example`) and `test` belongs to the suite alone. Variables owned by other tools (`ANTHROPIC_API_KEY`, `SENTRY_DSN`, `RENDER_GIT_BRANCH`, `NEXT_TELEMETRY_DISABLED`) keep their names.
 
+`PORTAL_SUPABASE_URL` is the Supabase project URL (`https://<project>.supabase.co`). The authenticated routes under `/api/v1` verify access tokens against that project's JWKS, so without it they answer 503. It is not required at boot yet; WO-30 adds it to the production checklist.
+
 The database is `PORTAL_DATABASE_URL`: SQLite for local development (`sqlite:///./dev.db` in the example environment), Postgres in production, where it is required — a production boot without it fails, naming the setting. Migrations are Alembic; the policy package (fail-closed revoke, then the member policies) is applied by the migrations through the one `apply_rls` entry point — which the Postgres trap tests also re-apply to keep a warm test database honest:
 
 ```bash
