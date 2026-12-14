@@ -2,12 +2,12 @@
 
 Context and binding standards for every session that builds in this repository, human or model. Keep it current. It is a protected path: only the owner changes it.
 
-**What this is.** A multi-client web application in which a client describes a software project to an AI interview agent, by text (M1) or voice (M2), and the organisation receives an approved, evidence-backed PRD and a handover package. **Status (2026-12-13):** planning complete, no code yet. The first work orders to build are WO-02 and WO-03, in parallel. The repository is public.
+**What this is.** A multi-client web application in which a client describes a software project to an AI interview agent, by text (M1) or voice (M2), and the organisation receives an approved, evidence-backed PRD and a handover package. **Status:** in build since 2026-12-14. The state of every work order is kept in the queue table at the top of `BUILD-ORDER.md`; this document does not repeat it. The repository is public.
 
 ## Who does what
 
-- **The owner** starts sessions, makes decisions and merges every pull request.
-- **The orchestrator session** (`AI Client Discovery Portal stack`) prepares each worktree and brief, reviews each session's local commit against its order and this document before anything is pushed, and sends work back until it meets the bar. It never merges.
+- **The owner** starts sessions, makes decisions and decides every merge. The owner either merges a pull request or tells the orchestrator session, by pull request number, to merge that one.
+- **The orchestrator session** (`AI Client Discovery Portal stack`) prepares each worktree and brief, reviews each session's local commit against its order and this document before anything is pushed, and sends work back until it meets the bar. It merges only a pull request the owner has named by number, only when its checks are green and its branch is up to date. It never pushes to `main`.
 - **A work session** builds one work order, or one slice of one, in its own worktree and hands back a pull request and a completion report. Work sessions run on the Sonnet model. A session never merges and never pushes to `main`.
 
 ## Read before you touch anything
@@ -30,11 +30,11 @@ A work order names the sections of `ARCHITECTURE.md` it depends on. Read those s
 4. **Contract tests first.** Create the tests at the exact paths the order's criteria name and run them. They must fail for the reason the criterion describes. A test that has never been seen red is not evidence.
 5. **Stay inside the order.** Change only files in its **Scope** and add only packages under **Dependencies added**. Need more? Stop, and ask the orchestrator to widen the contract in `BUILD-ORDER.md` and `.factory/tasks.json` first.
 6. **Run everything before you claim anything.** Lint, type-check, the suite on SQLite and on Postgres, the frontend tests. Run each criterion's check and keep the output.
-7. **Rebase before you hand back.** `git fetch origin`, then rebase onto `origin/main` if it moved. Resolve conflicts, then look for the two a rebase can hide: more than one Alembic head (create a merge revision; never re-parent a migration by hand) and a lock file that no longer matches its requirements file (only one session in a wave changes a manifest, so this means something is wrong: stop and ask). Re-run everything afterwards.
+7. **Rebase before you hand back.** `git fetch origin`, then rebase onto `origin/main` if it moved. Resolve conflicts, then look for the two a rebase can hide: more than one Alembic head (a migration this branch has already committed gets a merge revision; a migration that has never been committed is renumbered to sit on the merged head, and its scratch databases dropped; never re-parent a committed migration by hand) and a lock file that no longer matches its requirements file (only one session in a wave changes a manifest, so this means something is wrong: stop and ask). Re-run everything afterwards.
 8. **Re-read your own diff as a hostile reviewer.** For each changed line, trace it to the behaviour a user or another component observes. Sweep every surface of a decision: code, tests, interface copy, documents.
 9. **Squash to one commit and keep it local.** When everything is green, squash your work into one Conventional Commit with the order id in the subject and no trailer lines. Do not push yet.
 10. **Report to the orchestrator.** Send the session `AI Client Discovery Portal stack` a message with the worktree, the branch, the exact commit, the red-first results, the green results, the **Documentation read** list, each attack from your brief with its result, every deviation from the order, and what was not verified. Expect findings. Fix them on the same branch, squash again, re-run everything and report again.
-11. **Push and open the pull request only when told.** After the review passes, rebase onto `origin/main`, re-run everything, push, and open the pull request from `wo/NN-short-name` into `main`. Its title and body carry one line of evidence per criterion, a **Documentation read** section and a **Not verified** section. They name no AI tool: no "assisted by", no "generated with", no co-author line. The owner merges.
+11. **Push and open the pull request only when told.** After the review passes, rebase onto `origin/main`, re-run everything, push, and open the pull request from `wo/NN-short-name` into `main`. Its title and body carry one line of evidence per criterion, a **Documentation read** section and a **Not verified** section. They name no AI tool: no "assisted by", no "generated with", no co-author line. The owner decides whether it merges.
 12. **Clean up after the merge.** Remove your worktree and delete the branch.
 
 **Stop and ask the orchestrator when:** the order is wrong or ambiguous; an open decision in `DECISIONS.md` blocks it; the documentation contradicts the plan; you need a protected path, a pytest configuration file, a dependency the order does not list, a real API key, or a file outside the scope; or a change touches authentication, payments or safety (any path under the `auth` or `safety` risk globs in `.factory/project.yaml`).
@@ -102,10 +102,10 @@ Supabase, LiveKit, Vercel, Render and the model providers change quickly. Check 
 
 ## Commands
 
-What exists today:
+One command belongs to the repository as a whole:
 
 ```bash
 python3 scripts/check_queue_sync.py     # BUILD-ORDER.md and .factory/tasks.json agree
 ```
 
-Commands for the backend, the frontend and the test legs are documented in `README.md` as WO-02 and WO-03 create them.
+Commands for the backend and both test legs are documented in `README.md`, and the frontend's in `frontend/README.md`. Those two files are where commands are kept and updated; this section does not repeat them.
