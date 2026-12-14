@@ -20,7 +20,10 @@ moves — and adds the ``authenticated`` DML grants, the private-schema
 discovery tables: the same member policies on them, the project-member
 read of a project's requirements, evidence and questions, and the
 ``BEFORE UPDATE`` triggers that hold a project member to the
-confirmation columns and stamp the confirmer.
+confirmation columns and stamp the confirmer. The invitation module
+(WO-06 S2) owns the ``invitations`` table: organisation members read
+and the working roles write, and a project member has no policy on it
+at all.
 """
 
 from __future__ import annotations
@@ -29,7 +32,12 @@ from typing import Protocol
 
 from sqlalchemy.engine import Connection
 
-from app.core.rls import discovery_policies, foundation, member_policies
+from app.core.rls import (
+    discovery_policies,
+    foundation,
+    invitation_policies,
+    member_policies,
+)
 
 
 class PolicyModule(Protocol):
@@ -63,7 +71,7 @@ class PolicyModule(Protocol):
 # the member module: its policies and triggers call the membership
 # helpers the member module provisions in the private schema.
 RLS_MODULES: tuple[PolicyModule, ...] = (
-    foundation, member_policies, discovery_policies,
+    foundation, member_policies, discovery_policies, invitation_policies,
 )
 
 
