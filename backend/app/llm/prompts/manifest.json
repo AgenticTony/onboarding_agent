@@ -1,0 +1,8 @@
+{
+  "templates": {
+    "probe_v1.md": {
+      "sha256": "a1d6e348e0997630949fcb5b69608388d88e666b5a8f0f39903456f3f82a5bae",
+      "version": "v1"
+    }
+  }
+}

@@ -16,13 +16,16 @@ references.
 from __future__ import annotations
 
 import datetime
+import decimal
 import uuid
 from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     CheckConstraint,
     ForeignKeyConstraint,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -38,13 +41,42 @@ class Organisation(TimestampMixin, Base):
     Its primary key *is* the organisation identifier, so it carries no
     redundant ``organisation_id`` column — every other tenant table
     references this one.
+
+    The two monthly model budgets (WO-12 S2) are nullable on purpose:
+    NULL means the organisation has no budget of its own, and the call
+    helper bounds it by the settings defaults
+    (``PORTAL_LLM_DEFAULT_MONTHLY_TOKEN_BUDGET`` and
+    ``PORTAL_LLM_DEFAULT_MONTHLY_COST_BUDGET``) — never "unlimited". A
+    value, when set, bounds that organisation whatever the settings
+    say, and is zero or more.
     """
 
     __tablename__ = "organisations"
+    __table_args__ = (
+        CheckConstraint(
+            "monthly_token_budget IS NULL OR monthly_token_budget >= 0",
+            name="monthly_token_budget_non_negative"),
+        CheckConstraint(
+            "monthly_cost_budget IS NULL OR monthly_cost_budget >= 0",
+            name="monthly_cost_budget_non_negative"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     slug: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    monthly_token_budget: Mapped[int | None] = mapped_column(
+        BigInteger,
+        comment=(
+            "The organisation's monthly model-token budget, or NULL"
+            " when it has none of its own — NULL means the settings"
+            " default bounds it, never 'unlimited'."))
+    monthly_cost_budget: Mapped[decimal.Decimal | None] = mapped_column(
+        Numeric(12, 6),
+        comment=(
+            "The organisation's monthly model-cost budget, exact"
+            " decimal, or NULL when it has none of its own — NULL"
+            " means the settings default bounds it, never"
+            " 'unlimited'."))
 
 
 class OrgMember(TimestampMixin, TenantBase):

@@ -23,7 +23,10 @@ read of a project's requirements, evidence and questions, and the
 confirmation columns and stamp the confirmer. The invitation module
 (WO-06 S2) owns the ``invitations`` table: organisation members read
 and the working roles write, and a project member has no policy on it
-at all.
+at all. The ai_calls module (WO-12 S2) owns the model-usage ledger: an
+organisation member reads their own organisation's rows,
+``authenticated`` holds SELECT only, and no project-member policy
+exists at all — the ledger is written on the service path.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from typing import Protocol
 from sqlalchemy.engine import Connection
 
 from app.core.rls import (
+    ai_call_policies,
     discovery_policies,
     foundation,
     invitation_policies,
@@ -67,11 +71,13 @@ class PolicyModule(Protocol):
 # One module per group of tenant tables. The foundation module stays
 # first: fail_closed_statements routes to the first module that
 # declares a table, and fail-closed ownership of the foundation tables
-# is the foundation module's to keep. The discovery module runs after
-# the member module: its policies and triggers call the membership
-# helpers the member module provisions in the private schema.
+# is the foundation module's to keep. The discovery and invitation
+# modules run after the member module, and the ai_calls module last:
+# their policies call the membership helpers the member module
+# provisions in the private schema.
 RLS_MODULES: tuple[PolicyModule, ...] = (
     foundation, member_policies, discovery_policies, invitation_policies,
+    ai_call_policies,
 )
 
 
