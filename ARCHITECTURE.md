@@ -128,6 +128,12 @@ Every tenant table carries a non-null `organisation_id`. Row-level security is e
 - **No Data API.** The browser never queries PostgREST. `anon` is granted nothing and the `public` schema is not exposed through the Data API (*owner step*, WO-30).
 - **Helper functions** used by policies live in a private schema that no API exposes.
 
+### Invitation tokens
+
+An invitation carries a 32-byte secret from `secrets.token_urlsafe(32)`: 43 URL-safe characters, placed in the link as `{base}/invite/{token}`. The database stores only its SHA-256 hexdigest, taken over those 43 characters as ASCII, which is the form a client presents back, and never over the raw bytes. On the server the raw token exists only in the creating request and in the one response that returns the URL: no list, log, audit row or error carries it, and the server cannot recover it afterwards. Acceptance (WO-07) hashes the presented text the same way to find the row; the token itself is never a lookup key.
+
+One address holds one pending invitation per project. The pair key is the case-folded address (`email_key`), the display column keeps the address as entered, and a partial unique index on `(project_id, email_key)` holds the rule when two creations race. An address whose case-folded form would exceed 255 characters is refused with 422 before anything is written.
+
 ### Policy matrix (design intent; WO-04 and each owning order make it exact)
 
 | Table | Organisation member | Project member (client) |
@@ -294,7 +300,7 @@ If Vercel's limits ever matter, the `apiFetch()` helper is the single place to s
 | Operations | `jobs`, `ai_calls`, `audit_events`, `privacy_requests`, limiter buckets |
 | Not tenant data | `alembic_version` |
 
-Project status: `draft → invited → in_progress → discovery_complete → in_review → approved → handed_over`, with `archived` from any state and a way back from review to `in_progress`. User identifiers are plain columns, not foreign keys into Supabase's `auth` schema, so the test database can be an ordinary Postgres.
+Project status: `draft → invited → in_progress → discovery_complete → in_review → approved → handed_over`, with `archived` from any state and a way back from review to `in_progress`. A project moves from `draft` to `invited` when an invitation is created for it; a project in any other status keeps its status when a further invitation is created, and an archived project receives none. User identifiers are plain columns, not foreign keys into Supabase's `auth` schema, so the test database can be an ordinary Postgres.
 
 ---
 

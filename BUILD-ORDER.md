@@ -54,13 +54,13 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step open) |
 | **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | merged 2026-12-14 (PR #10) |
-| **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | in progress (S1 merged, PR #13; S2 not started) |
-| **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration | M | not started |
+| **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | merged 2026-12-14 (PR #13, PR #17) |
+| **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | not started |
 | **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | not started |
 | **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | not started |
 | **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08 | auth, privacy | M | not started |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
-| **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | in progress (S1 merged, PR #14; S2 not started) |
+| **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | in progress (S1 merged, PR #14; S2 in progress) |
 | **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | not started |
 | **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service | M | not started |
 | **WO-15** | [Client interview screen](#wo-15--client-interview-screen) | 2 | build | M1 | WO-10, WO-14 | — | M | not started |
@@ -314,7 +314,7 @@ The internal surface the dashboard is built on: who belongs to the organisation,
 - AC-2 Internal endpoints `GET/POST /api/v1/admin/clients`, `GET/POST /api/v1/admin/projects` and `GET/PATCH /api/v1/admin/projects/{id}` are reachable by organisation members only, viewers get 403 on writes, every write is validated with pydantic (email format, length caps, no unknown fields) and is recorded as one audit event naming actor, organisation, object and action.
 - AC-3 Project status is a closed state machine (`draft`, `invited`, `in_progress`, `discovery_complete`, `in_review`, `approved`, `handed_over`, and `archived` from any state). An illegal transition is 409 and writes nothing; the table is one function with a test per legal and per illegal edge.
 - AC-4 `POST /api/v1/admin/projects/{id}/invitations` creates an invitation bound to one email and role with a configurable expiry (default 14 days, maximum 90), stores only the SHA-256 of a 32-byte random token and returns the invitation URL exactly once. The raw token appears nowhere in the database, the logs or the audit rows (tests search all three).
-- AC-5 Creating an invitation for a project and email pair revokes that pair's earlier pending invitations and moves the project to `invited`; it returns 409 for an archived project. `POST .../invitations/{id}/revoke` sets `revoked_at` and is idempotent; `GET .../invitations` never returns token material.
+- AC-5 Creating an invitation for a project and email pair revokes that pair's earlier pending invitations. A `draft` project moves to `invited`; a project in any other status keeps it and the invitation is still created; an `archived` project answers 409 and nothing is written. `POST .../invitations/{id}/revoke` sets `revoked_at` and is idempotent, and answers 409 for an invitation that has been accepted; `GET .../invitations` never returns token material.
 - AC-6 Postgres-only: invitations, organisation members and audit events are unreadable through a project member's request session even with a direct unscoped query, and another organisation's member gets zero rows.
 
 **Scope:** `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/audit/**`, `backend/app/cli/**`, `backend/app/cli.py`, `backend/app/integrations/__init__.py`, `backend/app/integrations/supabase_admin.py`, `backend/app/api/**`, `backend/app/main.py`, `backend/app/core/config.py`, `backend/app/models/invitations.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`
@@ -334,7 +334,7 @@ The internal surface the dashboard is built on: who belongs to the organisation,
 
 ### WO-07 — Invitation acceptance and consent
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-06 · **Risk:** `auth`, `privacy`, `rls`, `migration` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-06 · **Risk:** `auth`, `privacy`, `rls`, `migration`, `external_service` · **Size:** M
 
 The moment a stranger becomes a client. The link proves nothing on its own: the client must sign in with the email the invitation names, the API confirms that mailbox with Supabase, and only then is a membership written. Every refusal looks the same from the outside.
 
@@ -349,7 +349,7 @@ The moment a stranger becomes a client. The link proves nothing on its own: the 
 - AC-5 Preview and acceptance are rate limited per source address and per token by a sliding-window limiter stored in the database; the limit answers 429 with `Retry-After`, and the limiter behaves identically on SQLite and Postgres.
 - AC-6 `POST /api/v1/consents` lets a project member record consent to a privacy notice version: one row per user, project and version. The notice version is a constant in code and its text lives under `legal/`.
 
-**Scope:** `backend/app/api/**`, `backend/app/invitations/**`, `backend/app/projects/**`, `backend/app/models/consents.py`, `backend/app/models/ratelimit.py`, `backend/app/core/ratelimit.py`, `backend/app/core/rls/**`, `backend/app/core/config.py`, `backend/alembic/**`, `legal/**`, `backend/tests/**`
+**Scope:** `backend/app/api/**`, `backend/app/auth/dependencies.py`, `backend/app/invitations/**`, `backend/app/projects/**`, `backend/app/integrations/supabase_admin.py`, `backend/app/models/consents.py`, `backend/app/models/ratelimit.py`, `backend/app/models/__init__.py`, `backend/app/core/ratelimit.py`, `backend/app/core/rls/**`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/alembic/**`, `legal/**`, `backend/tests/**`, `backend/.env.example`, `README.md`
 
 **Out of scope:**
 

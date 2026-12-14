@@ -730,7 +730,7 @@
         },
         {
           "id": "AC-5",
-          "text": "Creating an invitation for a project and email pair revokes that pair's earlier pending invitations and moves the project to `invited`; it returns 409 for an archived project. `POST .../invitations/{id}/revoke` sets `revoked_at` and is idempotent; `GET .../invitations` never returns token material.",
+          "text": "Creating an invitation for a project and email pair revokes that pair's earlier pending invitations. A `draft` project moves to `invited`; a project in any other status keeps it and the invitation is still created; an `archived` project answers 409 and nothing is written. `POST .../invitations/{id}/revoke` sets `revoked_at` and is idempotent, and answers 409 for an invitation that has been accepted; `GET .../invitations` never returns token material.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo06.py::test_ac_5"
@@ -801,7 +801,8 @@
         "auth",
         "privacy",
         "rls",
-        "migration"
+        "migration",
+        "external_service"
       ],
       "gates": {
         "spec_approval": true,
@@ -811,16 +812,22 @@
       "scope": {
         "paths": [
           "backend/app/api/**",
+          "backend/app/auth/dependencies.py",
           "backend/app/invitations/**",
           "backend/app/projects/**",
+          "backend/app/integrations/supabase_admin.py",
           "backend/app/models/consents.py",
           "backend/app/models/ratelimit.py",
+          "backend/app/models/__init__.py",
           "backend/app/core/ratelimit.py",
           "backend/app/core/rls/**",
           "backend/app/core/config.py",
+          "backend/app/main.py",
           "backend/alembic/**",
           "legal/**",
-          "backend/tests/**"
+          "backend/tests/**",
+          "backend/.env.example",
+          "README.md"
         ]
       },
       "acceptance": [
