@@ -51,12 +51,12 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-00** | [Owner prerequisites](#wo-00--owner-prerequisites) | 0 | owner_only | — | — | — | S | done 2026-12-13 |
 | **WO-01** | [Decision: interface and interview languages for M1](#wo-01--decision-interface-and-interview-languages-for-m1) | 0 | owner_only | M1 | — | — | S | done 2026-12-13 |
 | **WO-02** | [Backend walking skeleton](#wo-02--backend-walking-skeleton) | 1 | build | M1 | WO-00 | privacy, new_dependency, deploy | M | merged 2026-12-14 (PR #4) |
-| **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step open) |
+| **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step done) |
 | **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | merged 2026-12-14 (PR #10) |
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | merged 2026-12-14 (PR #13, PR #17) |
-| **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | not started |
-| **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | not started |
+| **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | in progress |
+| **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | in progress |
 | **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | not started |
 | **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08 | auth, privacy | M | not started |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
@@ -68,7 +68,7 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-17** | [Malware scanning](#wo-17--malware-scanning) | 2 | build | M1 | WO-13, WO-16 | external_service, privacy, new_dependency, deploy | M | not started |
 | **WO-18** | [Document extraction and grounding](#wo-18--document-extraction-and-grounding) | 2 | build | M1 | WO-13, WO-17 | privacy, external_service, rls, migration, new_dependency | M | not started |
 | **WO-19** | [Findings, follow-up questions and complexity assessment](#wo-19--findings-follow-up-questions-and-complexity-assessment) | 2 | build | M1 | WO-13, WO-18 | safety, external_service, privacy, rls, migration | M | not started |
-| **WO-20** | [Swedish language pack](#wo-20--swedish-language-pack) | 2 | build | M1 | WO-01, WO-10, WO-15 | privacy, external_service, auth | M | not started |
+| **WO-20** | [Swedish language pack](#wo-20--swedish-language-pack) | 2 | build | M1 | WO-01, WO-10, WO-15 | privacy, external_service, auth, migration | M | not started |
 | **WO-21** | [PRD generation](#wo-21--prd-generation) | 3 | build | M1 | WO-19 | safety, external_service, privacy, rls, migration, new_dependency | M | not started |
 | **WO-22** | [Review and approval workflow](#wo-22--review-and-approval-workflow) | 3 | build | M1 | WO-11, WO-21 | safety, rls, migration | M | not started |
 | **WO-23** | [Admin review workspace](#wo-23--admin-review-workspace) | 3 | build | M1 | WO-09, WO-22 | new_dependency | M | not started |
@@ -93,7 +93,7 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-42** | [Architecture recommendation generation](#wo-42--architecture-recommendation-generation) | 6 | build | M3 | WO-41 | safety, external_service, privacy | M | not started |
 | **WO-43** | [Architecture review and approval](#wo-43--architecture-review-and-approval) | 6 | build | M3 | WO-22, WO-23, WO-24, WO-25, WO-42 | safety, privacy | M | not started |
 | **WO-44** | [Decision: the factory intake contract](#wo-44--decision-the-factory-intake-contract) | 6 | owner_only | M3 | WO-34 | — | S | pending |
-| **WO-45** | [Factory handover integration](#wo-45--factory-handover-integration) | 6 | build | M3 | WO-43, WO-44 | cross_repo, external_service, privacy | M | not started |
+| **WO-45** | [Factory handover integration](#wo-45--factory-handover-integration) | 6 | build | M3 | WO-43, WO-44 | cross_repo, external_service, privacy, migration | M | not started |
 | **WO-46** | [M3 close-out](#wo-46--m3-close-out) | 6 | owner_only | M3 | WO-45 | — | S | pending |
 | **WO-47** | [Factory readiness for the remaining work orders](#wo-47--factory-readiness-for-the-remaining-work-orders) | 6 | owner_only | — | — | — | S | pending |
 
@@ -231,7 +231,7 @@ Owner steps (not buildable by a session):
 
 1. Create the Vercel project from the GitHub repository with `frontend` as its Root Directory (the project root, where `vercel.json` is read), confirm the function region reads Frankfurt in the project settings as well as in `frontend/vercel.json`, add `PORTAL_API_BASE_URL` to the project's environment variables, and check that the first preview deployment builds.
 
-**Execution record — 2026-12-14.** Merged via PR #3 (`7edbce5`, 28 unit tests, `frontend` CI green on `main`; required check active). Deviations: `vercel.json` placed at `frontend/vercel.json` (ADR-028) and `tsx` added as test loader (ADR-027). Owner step (creating the Vercel project) remains open. Carried forward: opt-out comment must precede copy on the line; `.jsx` proof test uses `src/components/` as scratch; locale tags and `<option value>` are flagged without opt-out; lone lowercase strings in plain code pass; token contrast (`--success`, `--warning`, `--line`) for design pass; ESLint 10 peer warnings from `eslint-config-next`.
+**Execution record — 2026-12-14.** Merged via PR #3 (`7edbce5`, 28 unit tests, `frontend` CI green on `main`; required check active). Deviations: `vercel.json` placed at `frontend/vercel.json` (ADR-028) and `tsx` added as test loader (ADR-027). Owner step done 2026-12-14: the Vercel project `onboarding-agent` exists with `frontend` as its Root Directory, its functions in Frankfurt, Node 24 to match CI, and `PORTAL_API_BASE_URL` set to a placeholder; its first deployment builds. Deployment Protection is on, from the team default. Carried to WO-30: replace the placeholder with the Render address, switch Deployment Protection off before clients use the site, and add the settings WO-08 names. Carried forward: opt-out comment must precede copy on the line; `.jsx` proof test uses `src/components/` as scratch; locale tags and `<option value>` are flagged without opt-out; lone lowercase strings in plain code pass; token contrast (`--success`, `--warning`, `--line`) for design pass; ESLint 10 peer warnings from `eslint-config-next`.
 
 ### WO-04 — Database core, tenancy and row-level security
 
@@ -416,7 +416,7 @@ The first screens an internal user sees: the project list, creating a client and
 - AC-4 The invitations table lists each invitation with status (`pending`, `accepted`, `revoked`, `expired`) and lets an owner or admin revoke with a confirmation step; revoke is disabled for invitations that are already terminal. *(check: `cd frontend && node --import tsx --test tests/wo09_revoke.test.ts`)*
 - AC-5 Accessibility: every form control has a programmatically associated label, errors are announced through `aria-live`, focus moves into a dialog on open and back to its trigger on close, and each screen's rendered markup passes axe-core with no serious or critical violation. *(check: `cd frontend && node --import tsx --test tests/wo09_a11y.test.ts`)*
 
-**Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
+**Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Dependencies added:** `npm:axe-core`
 
@@ -447,7 +447,7 @@ The client's first five minutes. The invitation page says who is asking and what
 - AC-5 The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target). *(check: `cd frontend && node --import tsx --test tests/wo10_referrer.test.ts`)*
 - AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --import tsx --test tests/wo10_a11y.test.ts`)*
 
-**Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`
+**Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/app/auth/**`
 
 **Out of scope:**
 
@@ -513,7 +513,7 @@ One door to the language model. Every call names why it is being made, which mod
 - AC-6 Tests run hermetically against recorded responses: plain success, structured-output success, refusal, malformed output, timeout, 429 then success and budget exhausted, one test each. The live smoke test behind `PORTAL_RUN_LLM_SMOKE=1` is skipped by default.
 - AC-7 *(manual check)* Set a monthly spend limit on the Anthropic workspace and keep the key only in the local environment file and the deployment's secret store.
 
-**Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/models/tenants.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`, `backend/scripts/update_prompt_manifest.py`
+**Scope:** `backend/app/llm/**`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/models/tenants.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/core/config.py`, `backend/scripts/update_prompt_manifest.py`, `README.md`, `backend/.env.example`
 
 **Dependencies added:** `pypi:anthropic`
 
@@ -550,7 +550,7 @@ How what the client says becomes requirement records without anything being inve
 - AC-6 Jobs use the service session and scope every read and write by the organisation and project on the job: a Postgres-only test runs a job for organisation A while organisation B holds matching data and asserts nothing of B is read or written.
 - AC-7 No model call happens while a database transaction is open: a source-level test proves the handler's boundaries (read and commit, call, new transaction, write).
 
-**Scope:** `backend/app/jobs/**`, `backend/app/models/jobs.py`, `backend/app/models/__init__.py`, `backend/app/discovery/extraction/**`, `backend/app/discovery/validation/**`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`
+**Scope:** `backend/app/jobs/**`, `backend/app/models/jobs.py`, `backend/app/models/__init__.py`, `backend/app/discovery/extraction/**`, `backend/app/discovery/validation/**`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/worker.py`, `README.md`, `backend/.env.example`
 
 **Slices** (one session builds one):
 
@@ -581,7 +581,7 @@ The conversation endpoint the client screens and, later, the voice agent share. 
 - AC-6 Limits are enforced: message length cap, at most N messages per session and a per-user rate limit on turns (429 with `Retry-After`). Only a project member may post, and only in their own session; organisation members read and never post as the client.
 - AC-7 If the client disconnects mid-stream the turn still completes and is persisted within the turn timeout; a provider failure mid-turn leaves no partial assistant message and emits an SSE `error` event with a retryable flag.
 
-**Scope:** `backend/app/interview/**`, `backend/app/api/v1/interview*.py`, `backend/app/api/v1/session*.py`, `backend/app/models/interview.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/app/main.py`, `backend/tests/**`
+**Scope:** `backend/app/interview/**`, `backend/app/api/v1/interview*.py`, `backend/app/api/v1/session*.py`, `backend/app/models/interview.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/app/main.py`, `backend/tests/**`, `backend/app/models/__init__.py`, `backend/app/models/tenants.py`, `backend/app/core/config.py`, `backend/app/core/ratelimit.py`, `README.md`, `backend/.env.example`
 
 **Out of scope:**
 
@@ -606,7 +606,7 @@ Where the client spends their time: a calm conversation with an honest progress 
 - AC-5 Review and correct: each extracted requirement is listed with its evidence quote and a control that sends a correction with a reason; a rejected item leaves the summary. *(check: `cd frontend && node --import tsx --test tests/wo15_correct.test.ts`)*
 - AC-6 Mobile and accessibility: the composer stays reachable on a 360 px viewport, the page passes axe-core with no serious or critical violation, every control is reachable by keyboard, and text is the default experience. *(check: `cd frontend && node --import tsx --test tests/wo15_a11y.test.ts`)*
 
-**Scope:** `frontend/src/app/p/**`, `frontend/src/components/interview/**`, `frontend/src/lib/sse/**`, `frontend/src/i18n/**`, `frontend/tests/**`
+**Scope:** `frontend/src/app/p/**`, `frontend/src/components/interview/**`, `frontend/src/lib/sse/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Out of scope:**
 
@@ -632,7 +632,7 @@ Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims ab
 - AC-6 The storage client sits behind one interface with bounded timeouts and a stubbed transport in tests; an outage during upload or promotion leaves the document in a consistent status with a retryable job, never half-written.
 - AC-7 The client can upload several files and sees a status per file (uploading, scanning, ready, rejected with a reason); an interrupted upload offers a retry that never creates a second clean document. *(check: `cd frontend && node --import tsx --test tests/wo16_uploads.test.ts`)*
 
-**Scope:** `backend/app/documents/**`, `backend/app/api/v1/document*.py`, `backend/app/integrations/storage.py`, `backend/app/models/documents.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/p/**`, `frontend/src/components/uploads/**`, `frontend/src/i18n/**`, `frontend/tests/**`
+**Scope:** `backend/app/documents/**`, `backend/app/api/v1/document*.py`, `backend/app/integrations/storage.py`, `backend/app/models/documents.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/p/**`, `frontend/src/components/uploads/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/main.py`, `backend/app/models/__init__.py`, `backend/app/core/config.py`, `backend/app/jobs/**`, `README.md`, `backend/.env.example`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Dependencies added:** `pypi:python-multipart`, `pypi:pillow`, `pypi:filetype`
 
@@ -664,7 +664,7 @@ The scanner is a port with two engines that run anywhere and one that needs a se
 - AC-5 An `infected` verdict marks the document `rejected`, records the engine and rule name, blocks every download and extraction path and raises an audit event; the object is removed by the retention sweep after the quarantine period.
 - AC-6 A password-protected archive or encrypted PDF is `unknown`: it stays in quarantine and the client is asked for an unprotected copy.
 
-**Scope:** `backend/app/documents/scanning/**`, `backend/tests/**`, `backend/requirements*`, `.github/workflows/ci.yml`, `backend/app/core/config.py`
+**Scope:** `backend/app/documents/scanning/**`, `backend/tests/**`, `backend/requirements*`, `.github/workflows/ci.yml`, `backend/app/core/config.py`, `backend/app/jobs/**`, `README.md`, `backend/.env.example`
 
 **Dependencies added:** `pypi:yara-python`
 
@@ -696,7 +696,7 @@ A document is client-provided information and nothing more. Its text is read ins
 - AC-6 The interview can use documents: the planner receives open document-derived proposals and the open questions about them, and a slot counts as covered only after the client confirms or rejects a proposal.
 - AC-7 A contradiction between a document and an interview answer opens one finding that quotes both sources.
 
-**Scope:** `backend/app/documents/extraction/**`, `backend/app/discovery/document_grounding.py`, `backend/app/jobs/**`, `backend/app/llm/prompts/**`, `backend/app/models/document_extractions.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`
+**Scope:** `backend/app/documents/extraction/**`, `backend/app/discovery/document_grounding.py`, `backend/app/jobs/**`, `backend/app/llm/prompts/**`, `backend/app/models/document_extractions.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/models/__init__.py`
 
 **Dependencies added:** `pypi:pypdf`, `pypi:pdfplumber`, `pypi:python-docx`, `pypi:openpyxl`, `pypi:defusedxml`, `pypi:pypdfium2`
 
@@ -728,7 +728,7 @@ Coverage finds what is missing; findings say what is wrong: contradictions, vagu
 - AC-4 Complexity assessment returns a level from 1 to 4 with an explanation and a risk list that cite existing requirement ids; the level is clamped to the enum, its deterministic inputs (integrations, payments, personal data, user roles, AI features) are stored beside it, and it is labelled preliminary wherever stored: never a time or cost estimate.
 - AC-5 A finding's status changes only by an organisation member, with a note, and every change is audited; `accepted_risk` findings are listed as accepted risks in generated documents.
 
-**Scope:** `backend/app/discovery/findings/**`, `backend/app/discovery/followups.py`, `backend/app/discovery/complexity.py`, `backend/app/jobs/**`, `backend/app/models/findings.py`, `backend/app/models/complexity.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`
+**Scope:** `backend/app/discovery/findings/**`, `backend/app/discovery/followups.py`, `backend/app/discovery/complexity.py`, `backend/app/jobs/**`, `backend/app/models/findings.py`, `backend/app/models/complexity.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/models/__init__.py`
 
 **Out of scope:**
 
@@ -738,7 +738,7 @@ Coverage finds what is missing; findings say what is wrong: contradictions, vagu
 
 ### WO-20 — Swedish language pack
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-01, WO-10, WO-15 · **Risk:** `privacy`, `external_service`, `auth` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-01, WO-10, WO-15 · **Risk:** `privacy`, `external_service`, `auth`, `migration` · **Size:** M
 
 WO-01 chose two languages on 2026-12-13, so this order is in M1. Interface copy is translated whole, and the interview learns Swedish as an interview language, including the Swedish sentences with English technical terms that clients actually write.
 
@@ -751,7 +751,7 @@ WO-01 chose two languages on 2026-12-13, so this order is in M1. Interface copy 
 - AC-3 Prompt templates carry the language guidance, the prompt manifest is updated through the pin script and the pin test passes.
 - AC-4 Dates, numbers and currencies render with Swedish formats in the interface (pure formatter tests). *(check: `cd frontend && node --import tsx --test tests/wo20_formats.test.ts`)*
 
-**Scope:** `frontend/src/app/**`, `frontend/src/components/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/llm/prompts/**`, `backend/app/discovery/languages.py`, `backend/app/core/config.py`, `backend/tests/**`
+**Scope:** `frontend/src/app/**`, `frontend/src/components/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/llm/prompts/**`, `backend/app/discovery/languages.py`, `backend/app/core/config.py`, `backend/tests/**`, `backend/app/models/tenants.py`, `backend/alembic/**`, `backend/app/api/v1/admin_projects.py`, `README.md`, `backend/.env.example`
 
 **Out of scope:**
 
@@ -787,7 +787,7 @@ The requirements record is the source of truth and the document is a view of it:
 - AC-5 Each generation stores an immutable `document_versions` row (version number per project, snapshot, markdown, content hash, framework version and prompt versions); regenerating after a change creates a new version and leaves earlier rows byte-identical.
 - AC-6 The complexity section states the level, the explanation and the risks and carries the fixed sentence that it is preliminary and not a commitment of time or cost.
 
-**Scope:** `backend/app/prd/**`, `backend/app/models/document_versions.py`, `backend/app/jobs/**`, `backend/app/api/v1/prd*.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`
+**Scope:** `backend/app/prd/**`, `backend/app/models/document_versions.py`, `backend/app/jobs/**`, `backend/app/api/v1/prd*.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/app/main.py`, `backend/app/models/__init__.py`
 
 **Dependencies added:** `pypi:jinja2`
 
@@ -816,7 +816,7 @@ Two people say yes to the same bytes: the organisation reviews and edits the rec
 - AC-7 Any change to the requirement set after approval creates a new draft version; the earlier approvals stay recorded but no longer count, and export is refused until the new version is approved.
 - AC-8 Postgres-only: a project member cannot update requirement text through a request session even with a direct write; only the confirmation columns and their own amendment requests are writable.
 
-**Scope:** `backend/app/review/**`, `backend/app/approvals/**`, `backend/app/api/v1/review*.py`, `backend/app/api/v1/approval*.py`, `backend/app/models/change_requests.py`, `backend/app/models/approvals.py`, `backend/app/models/document_versions.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`
+**Scope:** `backend/app/review/**`, `backend/app/approvals/**`, `backend/app/api/v1/review*.py`, `backend/app/api/v1/approval*.py`, `backend/app/models/change_requests.py`, `backend/app/models/approvals.py`, `backend/app/models/document_versions.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/main.py`, `backend/app/models/__init__.py`
 
 **Slices** (one session builds one):
 
@@ -847,7 +847,7 @@ Where the organisation works a project: requirements with their evidence, findin
 - AC-5 The approvals tab offers internal approve or reject with a note and request for information with a message, and shows a status timeline (draft, internal review, client review, approved); the buttons follow the transitions the backend allows and are disabled otherwise. *(check: `cd frontend && node --import tsx --test tests/wo23_approvals.test.ts`)*
 - AC-6 The documents tab lists every document with scan verdict, extraction state and a download action enabled only for clean documents; the conversation tab shows the transcript with speakers and timestamps and marks voice turns. *(check: `cd frontend && node --import tsx --test tests/wo23_documents.test.ts`)*
 
-**Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`
+**Scope:** `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Dependencies added:** `npm:react-markdown`, `npm:remark-gfm`
 
@@ -874,7 +874,7 @@ The client's last look before development is authorised. The document is read-on
 - AC-5 After approval the client can still request a change, which opens a new request without altering the approved version. *(check: `cd frontend && node --import tsx --test tests/wo24_after.test.ts`)*
 - AC-6 The page passes axe-core, works at 360 px and on desktop, and the long document is navigable by its headings. *(check: `cd frontend && node --import tsx --test tests/wo24_a11y.test.ts`)*
 
-**Scope:** `frontend/src/app/p/**`, `frontend/src/components/review/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`
+**Scope:** `frontend/src/app/p/**`, `frontend/src/components/review/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Out of scope:**
 
@@ -900,7 +900,7 @@ The deliverable: everything an approved project needs to start development, in o
 - AC-6 `GET /api/v1/admin/projects/{id}/handover` (JSON) and `.../handover.zip` are restricted to organisation members and audited.
 - AC-7 The project workspace has a Handover tab that offers the JSON and ZIP downloads, disables both with the reason while no approved version exists, and downloads through the API bridge. *(check: `cd frontend && node --import tsx --test tests/wo25_export.test.ts`)*
 
-**Scope:** `docs/schemas/handover-package.schema.json`, `backend/app/handover/**`, `backend/app/models/handovers.py`, `backend/app/api/v1/handover*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`
+**Scope:** `docs/schemas/handover-package.schema.json`, `backend/app/handover/**`, `backend/app/models/handovers.py`, `backend/app/api/v1/handover*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/main.py`, `backend/app/models/__init__.py`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Dependencies added:** `pypi:jsonschema`
 
@@ -937,7 +937,7 @@ Who did what to which project, kept where nobody can change it. Events have been
 - AC-4 Audit details hold identifiers and verdicts, never message text, requirement statements, document contents, tokens or email addresses (a test runs the actions with canary content and asserts none of it appears).
 - AC-5 `GET /api/v1/admin/audit` filters by project, actor, action and date range, pages the result and exports JSON and CSV; a project member gets 403.
 
-**Scope:** `backend/app/audit/**`, `backend/app/auth/**`, `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/interview/**`, `backend/app/documents/uploads.py`, `backend/app/documents/downloads.py`, `backend/app/documents/service.py`, `backend/app/discovery/**`, `backend/app/prd/**`, `backend/app/review/**`, `backend/app/approvals/**`, `backend/app/handover/**`, `backend/app/retention/**`, `backend/app/jobs/**`, `backend/app/api/v1/admin_audit*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`
+**Scope:** `backend/app/audit/**`, `backend/app/auth/**`, `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/interview/**`, `backend/app/documents/uploads.py`, `backend/app/documents/downloads.py`, `backend/app/documents/service.py`, `backend/app/discovery/**`, `backend/app/prd/**`, `backend/app/review/**`, `backend/app/approvals/**`, `backend/app/handover/**`, `backend/app/retention/**`, `backend/app/jobs/**`, `backend/app/api/v1/admin_audit*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/main.py`
 
 **Out of scope:**
 
@@ -963,7 +963,7 @@ The controls the PRD asks for that no single feature owns: headers, request forg
 - AC-6 CI runs `pip-audit` against the production lock and `npm audit` against the frontend lock and fails on a high or critical finding that is not listed with an expiry in the allowlist file; the lock-split check runs on every change.
 - AC-7 `docs/SECURITY.md` records the threat model (assets, trust boundaries, the top risks and the control for each), an OWASP ASVS level 1 mapping with the test that proves each control, and the list of what is not covered.
 
-**Scope:** `backend/app/core/security.py`, `backend/app/core/ratelimit.py`, `backend/app/core/logging.py`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/api/**`, `backend/app/auth/**`, `backend/Dockerfile`, `backend/tests/**`, `frontend/src/proxy.ts`, `frontend/src/app/api/**`, `frontend/next.config.ts`, `frontend/vercel.json`, `frontend/tests/**`, `.github/workflows/ci.yml`, `docs/SECURITY.md`
+**Scope:** `backend/app/core/security.py`, `backend/app/core/ratelimit.py`, `backend/app/core/logging.py`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/api/**`, `backend/app/auth/**`, `backend/Dockerfile`, `backend/tests/**`, `frontend/src/proxy.ts`, `frontend/src/app/api/**`, `frontend/next.config.ts`, `frontend/vercel.json`, `frontend/tests/**`, `.github/workflows/ci.yml`, `docs/SECURITY.md`, `README.md`, `backend/.env.example`, `frontend/.env.example`, `frontend/README.md`
 
 **Slices** (one session builds one):
 
@@ -994,7 +994,7 @@ Client conversations and documents are kept because the work needs them, for as 
 - AC-5 A project member can export their own data (messages, consents, corrections) as JSON and request erasure; a request creates a privacy request visible to the organisation and deletes nothing by itself.
 - AC-6 Consent is versioned: the privacy notice carries a version, consent is recorded per user, project and version, and a new version requires renewed consent before the next message.
 
-**Scope:** `backend/app/retention/**`, `backend/app/jobs/**`, `backend/app/api/v1/privacy*.py`, `backend/app/api/v1/me*.py`, `backend/app/models/consents.py`, `backend/app/models/privacy_requests.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `legal/**`, `frontend/src/app/p/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `backend/tests/**`, `frontend/tests/**`
+**Scope:** `backend/app/retention/**`, `backend/app/jobs/**`, `backend/app/api/v1/privacy*.py`, `backend/app/api/v1/me*.py`, `backend/app/models/consents.py`, `backend/app/models/privacy_requests.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `legal/**`, `frontend/src/app/p/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `backend/tests/**`, `frontend/tests/**`, `backend/app/main.py`, `backend/app/models/__init__.py`, `backend/app/core/config.py`, `README.md`, `backend/.env.example`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Out of scope:**
 
@@ -1020,7 +1020,7 @@ Enough to run it alone: structured logs with request ids, Sentry for errors and 
 - AC-6 `docs/RUNBOOK.md` covers queue backlog, provider outage or quota, budget exhausted, failed deployment, database restore from backup and revoking a client's access, and every command it names exists.
 - AC-7 The admin usage page shows model calls and cost estimates per project, purpose and day, and the queue's oldest waiting job and dead letters. *(check: `cd frontend && node --import tsx --test tests/wo29_usage.test.ts`)*
 
-**Scope:** `backend/app/observability/**`, `backend/app/core/logging.py`, `backend/app/main.py`, `backend/app/jobs/**`, `backend/app/api/v1/health*.py`, `backend/app/api/v1/version*.py`, `backend/app/api/v1/admin_usage*.py`, `backend/app/api/v1/admin_job*.py`, `backend/app/models/ai_calls.py`, `backend/requirements*`, `backend/tests/**`, `frontend/instrumentation*.ts`, `frontend/sentry.*.config.ts`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `docs/RUNBOOK.md`
+**Scope:** `backend/app/observability/**`, `backend/app/core/logging.py`, `backend/app/main.py`, `backend/app/jobs/**`, `backend/app/api/v1/health*.py`, `backend/app/api/v1/version*.py`, `backend/app/api/v1/admin_usage*.py`, `backend/app/api/v1/admin_job*.py`, `backend/app/models/ai_calls.py`, `backend/requirements*`, `backend/tests/**`, `frontend/instrumentation*.ts`, `frontend/sentry.*.config.ts`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/app/admin/**`, `frontend/src/components/admin/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `docs/RUNBOOK.md`, `backend/app/core/config.py`, `backend/app/worker.py`, `README.md`, `backend/.env.example`, `frontend/.env.example`, `frontend/README.md`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Dependencies added:** `pypi:sentry-sdk`, `npm:@sentry/nextjs`
 
@@ -1045,7 +1045,7 @@ Render runs the API in Frankfurt, Vercel serves the application with its functio
 - AC-4 `ops/provision_storage.py` creates the private documents bucket and fails if it exists with public access; `ops/backup.sh` writes a Postgres dump and prints its path; `docs/DEPLOYMENT.md` lists every environment variable by name with its purpose and where its value lives.
 - AC-5 The image installs only from the production lock, runs as a non-root user and starts one process (migrations, then the API with its drainer thread); CI builds it and runs the deployment script against the container.
 
-**Scope:** `backend/Dockerfile`, `backend/app/core/boot.py`, `backend/app/core/config.py`, `render.yaml`, `frontend/vercel.json`, `ops/**`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `backend/scripts/**`, `backend/tests/**`
+**Scope:** `backend/Dockerfile`, `backend/app/core/boot.py`, `backend/app/core/config.py`, `render.yaml`, `frontend/vercel.json`, `ops/**`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `backend/scripts/**`, `backend/tests/**`, `backend/app/main.py`, `README.md`
 
 **Out of scope:**
 
@@ -1365,7 +1365,7 @@ A recommendation with reasons, chosen from the catalogue by rules a reader can c
 - AC-4 A project whose attributes match no catalogue entry gets a document that says a human architect is required and recommends nothing.
 - AC-5 Each generation is an immutable version with a content hash, as the PRD is; the alternatives section names at least the two nearest catalogue entries with reasons for and against.
 
-**Scope:** `backend/app/architecture/**`, `backend/app/jobs/**`, `backend/app/api/v1/architecture*.py`, `backend/app/llm/prompts/**`, `backend/app/models/document_versions.py`, `backend/tests/**`, `docs/ARCHITECTURE-CATALOGUE.md`
+**Scope:** `backend/app/architecture/**`, `backend/app/jobs/**`, `backend/app/api/v1/architecture*.py`, `backend/app/llm/prompts/**`, `backend/app/models/document_versions.py`, `backend/tests/**`, `docs/ARCHITECTURE-CATALOGUE.md`, `backend/app/main.py`, `backend/app/models/__init__.py`
 
 **Out of scope:**
 
@@ -1387,7 +1387,7 @@ The architecture goes through the same two approvals as the PRD, against the sam
 - AC-2 The client sees a plain-language summary of the proposed architecture and approves it together with the PRD; the handover requires both documents approved for the same requirement snapshot.
 - AC-3 The handover package schema moves to `schema_version` 2 and carries the architecture document; version 1 packages remain valid and both are covered by tests.
 
-**Scope:** `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/approvals/**`, `backend/app/handover/**`, `backend/app/api/v1/architecture*.py`, `backend/app/api/v1/handover*.py`, `docs/schemas/handover-package.schema.json`, `backend/tests/**`
+**Scope:** `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/**`, `frontend/src/lib/markdown/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/app/approvals/**`, `backend/app/handover/**`, `backend/app/api/v1/architecture*.py`, `backend/app/api/v1/handover*.py`, `docs/schemas/handover-package.schema.json`, `backend/tests/**`, `backend/app/main.py`, `frontend/src/lib/api/bridge-allowlist.ts`
 
 **Out of scope:**
 
@@ -1408,7 +1408,7 @@ Owner steps (not buildable by a session):
 
 ### WO-45 — Factory handover integration
 
-**Kind:** build · **Milestone:** M3 · **Depends on:** WO-43, WO-44 · **Risk:** `cross_repo`, `external_service`, `privacy` · **Size:** M
+**Kind:** build · **Milestone:** M3 · **Depends on:** WO-43, WO-44 · **Risk:** `cross_repo`, `external_service`, `privacy`, `migration` · **Size:** M
 
 Sending an approved package into the factory and hearing back what happened to it. The portal proposes; it never approves, starts or counts anything as built. The contract is the one WO-44 recorded.
 
@@ -1423,7 +1423,7 @@ Sending an approved package into the factory and hearing back what happened to i
 - AC-5 Status synchronisation is pulled on demand and on a schedule; a failed poll is retried and never replaces a local status with a guess.
 - AC-6 The portal proposes work orders and never approves or starts them: a source-level test asserts the integration module calls no factory approval or execution endpoint.
 
-**Scope:** `backend/app/handover/**`, `backend/app/integrations/**`, `backend/app/api/v1/*handover*.py`, `backend/app/models/handovers.py`, `backend/tests/**`, `docs/FACTORY-INTEGRATION.md`
+**Scope:** `backend/app/handover/**`, `backend/app/integrations/**`, `backend/app/api/v1/*handover*.py`, `backend/app/models/handovers.py`, `backend/tests/**`, `docs/FACTORY-INTEGRATION.md`, `backend/app/main.py`, `backend/app/jobs/**`, `backend/app/core/config.py`, `backend/alembic/**`, `README.md`, `backend/.env.example`
 
 **Out of scope:**
 
