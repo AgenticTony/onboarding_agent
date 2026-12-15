@@ -1890,7 +1890,8 @@
       "priority": "P1",
       "status": "draft",
       "depends_on": [
-        "WO-08"
+        "WO-08",
+        "WO-13"
       ],
       "risk": [
         "privacy",
@@ -1930,7 +1931,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Uploads stream from the request to Supabase Storage without being buffered in memory or on disk, and the size limit (default 20 MB) is enforced while streaming: an oversized body is refused early with 413 and leaves no object.",
+          "text": "Uploads stream from the request to Supabase Storage without being buffered in memory or on disk, and the size limit (default 4 MB, ADR-033) is enforced while streaming: an oversized body is refused early with 413 and leaves no object.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo16.py::test_ac_1"

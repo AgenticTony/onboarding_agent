@@ -57,14 +57,14 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | merged 2026-12-14 (PR #13, PR #17) |
 | **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | merged 2026-12-15 (PR #24) |
 | **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | merged 2026-12-15 (PR #23) |
-| **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | not started |
+| **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | merged 2026-12-15 (PR #29) |
 | **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08, WO-09 | auth, privacy | M | not started |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
 | **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | merged (S1 2026-12-14, PR #14; S2 2026-12-15, PR #21) |
-| **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | not started |
+| **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | in progress (S1 merged 2026-12-15, PR #28) |
 | **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service | M | not started |
 | **WO-15** | [Client interview screen](#wo-15--client-interview-screen) | 2 | build | M1 | WO-10, WO-14 | — | M | not started |
-| **WO-16** | [Document uploads and quarantine storage](#wo-16--document-uploads-and-quarantine-storage) | 2 | build | M1 | WO-08 | privacy, external_service, rls, migration, new_dependency | M | not started |
+| **WO-16** | [Document uploads and quarantine storage](#wo-16--document-uploads-and-quarantine-storage) | 2 | build | M1 | WO-08, WO-13 | privacy, external_service, rls, migration, new_dependency | M | not started |
 | **WO-17** | [Malware scanning](#wo-17--malware-scanning) | 2 | build | M1 | WO-13, WO-16 | external_service, privacy, new_dependency, deploy | M | not started |
 | **WO-18** | [Document extraction and grounding](#wo-18--document-extraction-and-grounding) | 2 | build | M1 | WO-13, WO-17 | privacy, external_service, rls, migration, new_dependency | M | not started |
 | **WO-19** | [Findings, follow-up questions and complexity assessment](#wo-19--findings-follow-up-questions-and-complexity-assessment) | 2 | build | M1 | WO-13, WO-18 | safety, external_service, privacy, rls, migration | M | not started |
@@ -115,10 +115,10 @@ M1 is 46 build sessions. Run one after another they take 46 session-lengths; wit
 | 4 | WO-06 [2] |
 | 5 | WO-08 [1], WO-12 [2], WO-07 [1] |
 | 6 | WO-09 [1] |
-| 7 | WO-10 [1], WO-13 [2], WO-16 [2], WO-26 [1] |
-| 8 | WO-17 [1], WO-14 [1], WO-27 [3] |
-| 9 | WO-18 [3], WO-15 [1] |
-| 10 | WO-28 [1] |
+| 7 | WO-10 [1], WO-13 [2], WO-26 [1] |
+| 8 | WO-14 [1], WO-16 [2] |
+| 9 | WO-15 [1], WO-17 [1], WO-27 [3] |
+| 10 | WO-28 [1], WO-18 [3] |
 | 11 | WO-20 [1] |
 | 12 | WO-19 [1], WO-29 [1] |
 | 13 | WO-21 [1], WO-30 [1] |
@@ -618,7 +618,7 @@ Where the client spends their time: a calm conversation with an honest progress 
 
 ### WO-16 — Document uploads and quarantine storage
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-08 · **Risk:** `privacy`, `external_service`, `rls`, `migration`, `new_dependency` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-08, WO-13 · **Risk:** `privacy`, `external_service`, `rls`, `migration`, `new_dependency` · **Size:** M
 
 Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims about itself is believed: the type comes from the content, the size is enforced while streaming, and every file lands in quarantine where nobody can open it until a scan promotes it.
 
@@ -626,7 +626,7 @@ Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims ab
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo16.py` (`test_ac_1` …); command checks run from the repository root):
 
-- AC-1 Uploads stream from the request to Supabase Storage without being buffered in memory or on disk, and the size limit (default 20 MB) is enforced while streaming: an oversized body is refused early with 413 and leaves no object.
+- AC-1 Uploads stream from the request to Supabase Storage without being buffered in memory or on disk, and the size limit (default 4 MB, ADR-033) is enforced while streaming: an oversized body is refused early with 413 and leaves no object.
 - AC-2 Type is decided by content, not by the file name. Allowed: PDF, DOCX, XLSX, TXT, CSV, JPG, PNG. The declared type must match the sniffed signature; a double extension, a path fragment or a control character in the file name is refused; the stored object name is generated and the original name is kept only as escaped metadata.
 - AC-3 Images must decode and stay under the pixel cap (decompression-bomb guard); a corrupt or truncated image is refused.
 - AC-4 Every upload lands under `quarantine/` for its organisation and project with document status `quarantined`; only a completed scan job promotes it to `clean/` with status `clean`. Quarantined, rejected and failed documents can be neither downloaded nor offered to the model.
