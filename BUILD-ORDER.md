@@ -550,7 +550,7 @@ How what the client says becomes requirement records without anything being inve
 - AC-6 Jobs use the service session and scope every read and write by the organisation and project on the job: a Postgres-only test runs a job for organisation A while organisation B holds matching data and asserts nothing of B is read or written.
 - AC-7 No model call happens while a database transaction is open: a source-level test proves the handler's boundaries (read and commit, call, new transaction, write).
 
-**Scope:** `backend/app/jobs/**`, `backend/app/models/jobs.py`, `backend/app/models/__init__.py`, `backend/app/discovery/extraction/**`, `backend/app/discovery/validation/**`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/worker.py`, `README.md`, `backend/.env.example`
+**Scope:** `backend/app/jobs/**`, `backend/app/models/jobs.py`, `backend/app/models/__init__.py`, `backend/app/models/findings.py`, `backend/app/discovery/extraction/**`, `backend/app/discovery/validation/**`, `backend/app/llm/prompts/**`, `backend/app/llm/purposes.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/core/config.py`, `backend/app/main.py`, `backend/app/worker.py`, `README.md`, `backend/.env.example`
 
 **Slices** (one session builds one):
 
