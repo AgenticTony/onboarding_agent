@@ -1495,14 +1495,29 @@ def test_ac_3_patch_race_postgres(tmp_path: Path) -> None:
     """
     if not the_bootstrap.IS_POSTGRES:
         pytest.skip("the row lock is proven on the Postgres leg")
-    first_client, second_client = _client(), _client()
+    # One shared client, warmed once on the main thread. An application's
+    # route state initialises lazily on its first match, and two threads
+    # racing that one-time initialisation turn it into a stray 500: on the
+    # Postgres leg in CI one patch here answered 500 with
+    # ``AttributeError: __pydantic_core_schema__`` instead of 409. The
+    # warm-up is this same PATCH on a throwaway project of the same
+    # status, so the response path under trial is the one that is warmed
+    # and the raced project is untouched. One warmed instance cannot race
+    # itself; the concurrency under trial — the row lock, through
+    # separate pooled connections per request — is unchanged.
+    client = _client()
     with _database_world(tmp_path) as world:
         analyst = _mint(world.analyst_a)
+        with _project_in_status(world, "in_review") as warm_up_id:
+            warm = client.patch(
+                f"/api/v1/admin/projects/{warm_up_id}",
+                headers=_auth(analyst), json={"status": "in_progress"})
+            assert warm.status_code == 200, warm.text
         with _project_in_status(world, "in_review") as project_id:
             barrier = threading.Barrier(2)
             outcomes: dict[str, int] = {}
 
-            def _patch(name: str, status: str, client: TestClient) -> None:
+            def _patch(name: str, status: str) -> None:
                 """One patch, released by the barrier."""
                 barrier.wait(timeout=30)
                 response = client.patch(
@@ -1512,9 +1527,9 @@ def test_ac_3_patch_race_postgres(tmp_path: Path) -> None:
 
             threads = [
                 threading.Thread(
-                    target=_patch, args=("back", "in_progress", first_client)),
+                    target=_patch, args=("back", "in_progress")),
                 threading.Thread(
-                    target=_patch, args=("forward", "approved", second_client)),
+                    target=_patch, args=("forward", "approved")),
             ]
             for thread in threads:
                 thread.start()
@@ -2466,8 +2481,26 @@ def test_ac_5_pair_race_postgres(tmp_path: Path) -> None:
                     session.commit()
                     session.rollback()
 
-                # two concurrent creations through the route
-                first_client, second_client = _client(), _client()
+                # two concurrent creations through the route. One shared
+                # client, warmed once on the main thread, for the reason
+                # ``test_ac_3_patch_race_postgres`` records: a route's
+                # state initialises lazily on its first match, and two
+                # threads racing that one-time initialisation can turn it
+                # into a stray 500. Both routes the threads use are warmed
+                # here, on a throwaway project, so the project and the
+                # pair under trial are untouched.
+                shared_client = _client()
+                with _project_in_status(world) as warm_up_id:
+                    warm = shared_client.post(
+                        f"/api/v1/admin/projects/{warm_up_id}/invitations",
+                        headers=_auth(analyst),
+                        json={"email": "warm.up@example.com"})
+                    assert warm.status_code == 201, warm.text
+                    warm = shared_client.post(
+                        f"/api/v1/admin/projects/{warm_up_id}"
+                        f"/invitations/{warm.json()['id']}/revoke",
+                        headers=_auth(analyst))
+                    assert warm.status_code == 200, warm.text
                 barrier = threading.Barrier(2)
                 outcomes: dict[str, int] = {}
 
@@ -2483,9 +2516,9 @@ def test_ac_5_pair_race_postgres(tmp_path: Path) -> None:
 
                 threads = [
                     threading.Thread(
-                        target=_create, args=("one", first_client)),
+                        target=_create, args=("one", shared_client)),
                     threading.Thread(
-                        target=_create, args=("two", second_client)),
+                        target=_create, args=("two", shared_client)),
                 ]
                 for thread in threads:
                     thread.start()
@@ -2521,9 +2554,9 @@ def test_ac_5_pair_race_postgres(tmp_path: Path) -> None:
                 revoke_outcomes: dict[str, int] = {}
                 threads = [
                     threading.Thread(
-                        target=_revoke, args=("one", first_client)),
+                        target=_revoke, args=("one", shared_client)),
                     threading.Thread(
-                        target=_revoke, args=("two", second_client)),
+                        target=_revoke, args=("two", shared_client)),
                 ]
                 for thread in threads:
                     thread.start()
@@ -2565,9 +2598,9 @@ def test_ac_5_pair_race_postgres(tmp_path: Path) -> None:
 
             threads = [
                 threading.Thread(target=_invite, args=(
-                    "one", "left.address@example.com", first_client)),
+                    "one", "left.address@example.com", shared_client)),
                 threading.Thread(target=_invite, args=(
-                    "two", "right.address@example.com", second_client)),
+                    "two", "right.address@example.com", shared_client)),
             ]
             for thread in threads:
                 thread.start()

@@ -11,10 +11,13 @@
  * writing the rotated cookies back through the adapter onto the response
  * the proxy will return.
  *
- * When the project signs with a symmetric legacy key, `getClaims` cannot
- * verify locally and falls back to `getUser` — one Auth-server round trip
- * per request. New projects sign asymmetrically; see
- * the library's own process-wide key-set cache.
+ * A token the project cannot verify locally is no session: the session
+ * read (`session.ts`) refuses a token whose header names no asymmetric
+ * algorithm and key id before the library is asked, so a project still
+ * signing with a symmetric legacy key cannot sign in to this portal at all
+ * until it moves to asymmetric signing keys. The library keeps the
+ * project's key set for the whole process, so that first fetch is paid
+ * once per instance.
  */
 
 import { createSupabaseClient, type SupabaseCookieAdapter } from "@/lib/supabase/client";
