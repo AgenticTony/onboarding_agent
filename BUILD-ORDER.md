@@ -4,7 +4,7 @@ The build plan for the AI Client Discovery Portal, written in the form the Softw
 
 **Stack:** Python 3.12 backend (FastAPI, SQLAlchemy, Alembic, pytest, ruff) in `backend/`; Next.js, React and TypeScript frontend (Node's built-in test runner, with `tsx` as its loader) in `frontend/`; PostgreSQL, Auth and Storage on Supabase; the model behind one adapter in `backend/app/llm/`; Render for the API, Vercel for the application, LiveKit Cloud for voice.
 
-**Status (2026-12-13):** planning complete, nothing built. Build orders are `not started`; WO-00 and WO-01 are `done` and the other owner orders are `pending`.
+**Status:** in build since 2026-12-14. Each order's state is in the queue table below and is updated with every merge; this line does not repeat it.
 
 ## How this build order is executed
 
@@ -722,7 +722,7 @@ Coverage finds what is missing; findings say what is wrong: contradictions, vagu
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo19.py` (`test_ac_1` …)):
 
-- AC-1 Finding types are the seven of PRD §4.3 (`missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `privacy_security_risk`, `scope_boundary`), each with status `open`, `resolved`, `accepted_risk` or `dismissed`, a severity and a stable key; re-running detection never duplicates an open finding.
+- AC-1 Finding types are the seven of PRD §4.3 (`missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `security_privacy_risk`, `unclear_boundary`), each with status `open`, `resolved`, `accepted_risk` or `dismissed`, a severity and a stable key; re-running detection never duplicates an open finding.
 - AC-2 A gap analysis runs after every extraction: missing essential slots come from the coverage engine and are deterministic; the model may add the six judgement types only with a verbatim quote and existing requirement ids, and items without them are dropped.
 - AC-3 Open findings produce targeted follow-up questions, one per finding, that the planner serves before asking anything new; a contradiction is always asked before an ambiguity.
 - AC-4 Complexity assessment returns a level from 1 to 4 with an explanation and a risk list that cite existing requirement ids; the level is clamped to the enum, its deterministic inputs (integrations, payments, personal data, user roles, AI features) are stored beside it, and it is labelled preliminary wherever stored: never a time or cost estimate.
