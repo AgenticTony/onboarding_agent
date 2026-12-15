@@ -14,9 +14,10 @@ import { auth, signInRoute, signOutRoute } from "./en/auth";
 import { shell } from "./en/shell";
 import { apiErrors } from "./en/api-errors";
 import { bridge } from "./en/bridge";
+import { admin } from "./en/admin";
 
 export const dictionaries = {
-  en: { home, login, auth, signInRoute, signOutRoute, shell, apiErrors, bridge },
+  en: { home, login, auth, signInRoute, signOutRoute, shell, apiErrors, bridge, admin },
 } as const;
 
 export type Locale = keyof typeof dictionaries;
