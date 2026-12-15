@@ -422,3 +422,4 @@ Stated here so nobody learns them the hard way.
 8. **Swedish arrives with WO-20.** Until it merges, the interface and the interview are English only, on a code base that is language-neutral from the start.
 9. **No notifications in M1.** The dashboard shows state; nobody is emailed that a review is waiting.
 10. **End-to-end tests use a generated sign-in link**, so real email delivery is verified by hand (WO-10's owner step).
+11. **An upload is capped at 4 MB.** The bridge is a Vercel Function, which accepts request bodies up to 4.5 MB on the project's current plan; a larger upload is refused by the platform before the application sees it (ADR-033).

@@ -38,6 +38,7 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-030](#adr-030--production-is-the-default-environment) | Default environment | decided 2026-12-14 |
 | [ADR-031](#adr-031--the-whole-session-lives-in-an-http-only-cookie) | Where the session is stored | decided 2026-12-14 · amends ADR-010 |
 | [ADR-032](#adr-032--the-invitation-page-is-given-its-address-by-token) | How the client's code is requested | decided 2026-12-15 · adds to ADR-004 |
+| [ADR-033](#adr-033--an-upload-is-capped-at-4-mb-in-this-milestone) | How large an upload may be | decided 2026-12-15 · adds to ADR-010 |
 
 ---
 
@@ -350,3 +351,13 @@ One record per decision that shaped the product: what was decided, why, and what
 **Because.** WO-10 as first written asked the page to request a code "for the invitation email", but nothing gave it that address: the preview answers a masked one and, by WO-07's contract, no other field, and the link carries only the token. Typing the address would be a step the client can get wrong, and an editable address would let a request name any mailbox. A link that signs in by itself stays rejected (ADR-004). The owner chose the prefill on 2026-12-15, before WO-10 started; the route that keeps the address out of the browser, and the sign-in control on a used invitation, came with it.
 
 **Consequences.** WO-10 AC-2 and AC-7. The address never reaches the browser: the route is not in the bridge's allowlist. Whoever holds a live invitation token and calls the portal's API directly can learn the invited address; it stays masked on screen and the route is rate limited like the preview. A used invitation keeps its sign-in control, because the invitation link is also how a client comes back; the accept route already answers for the accepting user alone. The provider project must send the six-digit code and must let the first request create the identity (WO-10's owner step).
+
+### ADR-033 — An upload is capped at 4 MB in this milestone
+
+**Status:** decided 2026-12-15 · **Adds to:** ADR-010.
+
+**Decision.** WO-16's default upload limit is 4 MB. Every upload continues to pass through the application's own bridge, as ADR-010 requires.
+
+**Because.** The bridge is a Vercel Function, and Vercel Functions accept request bodies up to 4.5 MB by default; over that the platform answers 413 before the application sees the request. The limit was first written as 20 MB. Raising the platform's limit to 20 MiB is a public beta that needs Fluid compute, a Performance memory tier and the Pro or Enterprise plan, and the project is on the Hobby plan. Uploading straight from the browser to storage would avoid the limit, but WO-16 rules it out and it is a design change. Four megabytes leaves room under the platform's cap for the multipart envelope around the file.
+
+**Consequences.** WO-16 AC-1 names 4 MB. A brief, a spreadsheet or a screenshot fits; a large document does not, and the application's own 413 is what tells the person so. When a paid plan or a browser-to-storage design is chosen, the default is one setting and the criterion's number changes with it.
