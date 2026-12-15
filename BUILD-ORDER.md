@@ -55,12 +55,12 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | merged 2026-12-14 (PR #10) |
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | merged 2026-12-14 (PR #13, PR #17) |
-| **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | in progress |
-| **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | in progress |
+| **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | merged 2026-12-15 (PR #24) |
+| **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | merged 2026-12-15 (PR #23) |
 | **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | not started |
 | **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08 | auth, privacy | M | not started |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
-| **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | in progress (S1 merged, PR #14; S2 in progress) |
+| **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | merged (S1 2026-12-14, PR #14; S2 2026-12-15, PR #21) |
 | **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | not started |
 | **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service | M | not started |
 | **WO-15** | [Client interview screen](#wo-15--client-interview-screen) | 2 | build | M1 | WO-10, WO-14 | — | M | not started |
@@ -199,7 +199,7 @@ Owner steps (not buildable by a session):
 
 1. After the first push, confirm the GitHub Actions backend and docker jobs are green on `main` and that branch protection requires them.
 
-**Execution record — 2026-12-14.** Merged via PR #4 (`e419e22`, 17 tests, `backend (sqlite)`, `backend (postgres)` and `docker` green on `main`; all three plus `frontend` and `GitGuardian Security Checks` required on `main` with `strict: true` — owner step complete). Deviations: `httpx2` replaces `httpx` (ADR-029), `PORTAL_ENV` defaults to `production` (ADR-030), and the CI Postgres 17 service container authenticates via `POSTGRES_HOST_AUTH_METHOD: trust` with no hardcoded password in `.github/workflows/ci.yml`. Carried forward: scalar echo under non-secret field names in 422s; lock checker does not check ranges or hashes; uvicorn needs `--forwarded-allow-ips` behind Render (WO-07/WO-27); Dockerfile pins `python:3.12-slim` by tag only.
+**Execution record — 2026-12-14.** Merged via PR #4 (`e419e22`, 17 tests, `backend (sqlite)`, `backend (postgres)` and `docker` green on `main`; all three plus `frontend` and `GitGuardian Security Checks` required on `main` with `strict: true` — owner step complete). Deviations: `httpx2` replaces `httpx` (ADR-029), `PORTAL_ENV` defaults to `production` (ADR-030), and the CI Postgres 17 service container authenticates via `POSTGRES_HOST_AUTH_METHOD: trust` with no hardcoded password in `.github/workflows/ci.yml`. Carried forward: scalar echo under non-secret field names in 422s; lock checker does not check ranges or hashes; behind Render `FORWARDED_ALLOW_IPS` must stay unset and the image should start uvicorn with `--no-proxy-headers`, so the application's own trust rule decides which forwarded address to believe (corrected 2026-12-15 by WO-07; for WO-30); Dockerfile pins `python:3.12-slim` by tag only.
 
 ### WO-03 — Frontend walking skeleton
 
@@ -1034,6 +1034,8 @@ Enough to run it alone: structured logs with request ids, Sentry for errors and 
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-27, WO-29 · **Risk:** `deploy` · **Size:** M
 
 Render runs the API in Frankfurt, Vercel serves the application with its functions in Frankfurt, Supabase holds the data in the region chosen at project creation. Migrations run at boot, but only from the default branch, so a preview build can never move a production schema ahead of `main`.
+
+Behind Render's proxy the application, not the server, decides which forwarded address to believe (WO-07's `resolve_client_address`). `FORWARDED_ALLOW_IPS` stays unset, the image starts uvicorn with `--no-proxy-headers`, and production sets `PORTAL_BRIDGE_SECRET` together with `PORTAL_CLIENT_ADDRESS_HEADER=X-Portal-Client-Address`, the pair the frontend bridge (WO-08) sends.
 
 **Read first (official documentation):** Render (render.com): Docker services, the blueprint specification, environment variables, regions · Vercel (vercel.com): project settings, environment variables, regions · Docker (docs.docker.com) · Alembic (alembic.sqlalchemy.org): upgrading in production · PostgreSQL (postgresql.org): `pg_dump` · Supabase (supabase.com): Storage provisioning, Data API settings, custom SMTP
 
