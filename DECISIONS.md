@@ -36,6 +36,7 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-028](#adr-028--vercel-configuration-lives-in-frontend) | Where `vercel.json` lives | decided 2026-12-14 |
 | [ADR-029](#adr-029--httpx2-is-the-http-client) | HTTP client | decided 2026-12-14 |
 | [ADR-030](#adr-030--production-is-the-default-environment) | Default environment | decided 2026-12-14 |
+| [ADR-031](#adr-031--the-whole-session-lives-in-an-http-only-cookie) | Where the session is stored | decided 2026-12-14 · amends ADR-010 |
 
 ---
 

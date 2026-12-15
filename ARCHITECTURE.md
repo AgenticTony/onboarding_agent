@@ -1,6 +1,6 @@
 # Architecture — AI Client Discovery Portal
 
-**Status:** design baseline for M1, 2026-12-13. Nothing is built yet; WO-33 marks each part built or planned as M1 closes. This document owns the technical shape, the stack, the data model, the security boundaries, the data flows and the known limits. It does not own when things are built (`BUILD-ORDER.md`) or why (`DECISIONS.md`).
+**Status:** the living design for M1, in build since 2026-12-14. WO-33 marks each part built or planned as M1 closes; until then, which parts exist is in the queue table of `BUILD-ORDER.md`. This document owns the technical shape, the stack, the data model, the security boundaries, the data flows and the known limits. It does not own when things are built (`BUILD-ORDER.md`) or why (`DECISIONS.md`).
 
 Facts about third-party services were checked against their documentation on 2026-12-13 and are marked **checked**. Anything marked *verify* is a build-time check named in a work order.
 
