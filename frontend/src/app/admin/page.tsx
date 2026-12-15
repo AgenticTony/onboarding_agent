@@ -1,20 +1,11 @@
 /**
- * The admin shell's empty screen: this order builds the shell, not the
- * business screens (WO-09 brings them).
+ * The admin screen: the projects list, the creation forms and the
+ * invitations (WO-09). The shell around it — the gate, the header, the
+ * sign-out — is the layout's (WO-08).
  */
 
-import { getDictionary } from "@/i18n";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AdminProjectsScreen } from "@/components/admin/projects-screen";
 
 export default function AdminPage() {
-  const t = getDictionary("en").shell;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t.adminTitle}</CardTitle>
-        <CardDescription>{t.adminIntro}</CardDescription>
-      </CardHeader>
-      <CardContent />
-    </Card>
-  );
+  return <AdminProjectsScreen />;
 }
