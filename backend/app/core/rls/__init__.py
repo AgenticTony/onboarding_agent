@@ -31,7 +31,10 @@ consents module (WO-07) owns ``consents``: organisation members read,
 project members read and insert their own rows, and no one updates or
 deletes a consent. The rate-limit module (WO-07) owns
 ``rate_limit_buckets``: fail-closed and nothing else — the limiter
-runs before a principal exists, on the service path alone.
+runs before a principal exists, on the service path alone. The jobs
+module (WO-13) owns ``jobs``: fail-closed and nothing else — the queue
+runs on the service path alone, scoped by the job's own organisation
+and project.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from app.core.rls import (
     discovery_policies,
     foundation,
     invitation_policies,
+    job_policies,
     member_policies,
     ratelimit_policies,
 )
@@ -86,7 +90,7 @@ class PolicyModule(Protocol):
 # is written on the service path alone.
 RLS_MODULES: tuple[PolicyModule, ...] = (
     foundation, member_policies, discovery_policies, invitation_policies,
-    consents_policies, ratelimit_policies, ai_call_policies,
+    consents_policies, ratelimit_policies, ai_call_policies, job_policies,
 )
 
 

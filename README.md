@@ -66,6 +66,7 @@ Configuration is one `Settings` class with the `PORTAL_` prefix: unknown keys ar
 | `PORTAL_LLM_MALFORMED_RETRY_LIMIT`, `PORTAL_LLM_MALFORMED_RETRY_BACKOFF_SECONDS` | The bounded retry for the one failure the SDK cannot retry — a malformed structured response, which arrives as HTTP 200: retried at most the limit times (0-5, default 1), waiting the back-off between attempts (0-30 s, default 0.5 s). |
 | `PORTAL_LLM_DEFAULT_MONTHLY_TOKEN_BUDGET`, `PORTAL_LLM_DEFAULT_MONTHLY_COST_BUDGET` | The monthly budgets that bound an organisation whose own budget columns are NULL (defaults 2,000,000 tokens and $25.00). The default is not frozen into the database: a new value applies to every such organisation as soon as the process has loaded it — no migration, no change to any row. An organisation with explicit budgets is bounded by them instead. |
 | `PORTAL_LLM_GATE_MAX_IN_FLIGHT`, `PORTAL_LLM_GATE_RESERVED_INTERACTIVE`, `PORTAL_LLM_GATE_WAIT_SECONDS` | The process-wide model-call gate: at most this many calls at once (1-64, default 4), this many seats reserved for the interactive purposes (default 1, below the cap), and this long a wait for a seat before the typed timeout (0-300 s, default 30). |
+| `PORTAL_JOBS_DRAINER` | How the background job queue is drained: `off` (default — no drainer thread; tests and CI drive `drain_once` directly) or `thread` (one drainer thread inside the API process, started at startup and stopped at shutdown). The third way, `python -m app.worker`, runs the same drainer loop in the foreground as its own process and reads no setting. |
 
 The three trust settings above decide the source address the invitation routes' rate limiter keys on, and nothing else in the application reads a forwarded header. **`FORWARDED_ALLOW_IPS` (and uvicorn's `--forwarded-allow-ips`) must stay unset**: uvicorn rewrites the socket peer with the `X-Forwarded-For` value of every peer it trusts — loopback peers even when the variable is unset, whatever it lists when it is set — so with it set (or from a loopback deployment) a forwarded address would arrive as the "socket peer" and be believed without the application's rule having said so. Unset, on a non-loopback deployment, the peer the application sees is the connection's peer, and the trust settings above are the single source of truth for whose forwarding is believed. Behind any proxy — the frontend bridge, Render's edge, anything — that peer is the proxy itself: with all three unset, every client shares the proxy's one per-address budget and one busy visitor locks out every invitee for the window, which is why a production boot with all three unset logs one warning naming them and the consequence, and why production sets the bridge's pair (`PORTAL_BRIDGE_SECRET` with `PORTAL_CLIENT_ADDRESS_HEADER=X-Portal-Client-Address`) or the proxy networks.
 
@@ -91,6 +92,12 @@ Row-level security is proved only on the Postgres leg: the trap tests run as the
 ```bash
 docker run --rm -d --name portal-postgres -p 15433:5432 \
   -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postgres_ci postgres:17
+```
+
+Background jobs live in the `jobs` table and are drained by one loop with three ways to run (WO-13): no drainer by default (`PORTAL_JOBS_DRAINER` unset or `off` — tests and CI drive `drain_once` directly), an in-process thread in the API (`PORTAL_JOBS_DRAINER=thread`, started and stopped by the application's lifespan), or a foreground worker as its own process:
+
+```bash
+cd backend && .venv/bin/python -m app.worker   # drains until SIGINT/SIGTERM
 ```
 
 The production image carries the application and the production lock only:

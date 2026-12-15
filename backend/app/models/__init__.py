@@ -13,6 +13,7 @@ from app.models.base import Base, TenantBase, TimestampMixin, utcnow
 from app.models.consents import Consent
 from app.models.findings import Finding
 from app.models.invitations import Invitation
+from app.models.jobs import Job
 from app.models.ratelimit import RateLimitBucket
 from app.models.requirements import (
     OpenQuestion,
@@ -36,6 +37,7 @@ __all__ = [
     "Consent",
     "Finding",
     "Invitation",
+    "Job",
     "OpenQuestion",
     "OrgMember",
     "Organisation",
