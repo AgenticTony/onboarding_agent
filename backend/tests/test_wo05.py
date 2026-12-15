@@ -1145,8 +1145,17 @@ _IDENTITY_BODY_FIELDS = (
 # What a handler must declare to receive a principal.
 _PRINCIPAL_DEPENDENCIES = (
     "require_org_member", "require_org_admin", "require_project_member",
-    "get_current_principal", "get_request_db",
+    "get_current_principal", "get_request_db", "get_verified_subject",
 )
+
+#: The one route that is anonymous by design: WO-07's preview shows
+#: what a link opens before any sign-in exists (AC-1). It takes
+#: identity from nowhere — the point of the scan — so it is exempted
+#: by module and handler name, and a stale exemption (a handler that
+#: no longer exists) fails the scan too.
+_ANONYMOUS_HANDLERS: dict[str, frozenset[str]] = {
+    "invitations.py": frozenset({"preview_invitation"}),
+}
 
 
 def _route_decorators(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
@@ -1167,6 +1176,7 @@ def _route_decorators(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]
 _PRINCIPAL_ALIASES = {
     "CurrentPrincipal": "get_current_principal",
     "RequestDB": "get_request_db",
+    "VerifiedSubject": "get_verified_subject",
 }
 
 
@@ -1308,6 +1318,8 @@ def _scan_api_directory(directory: Path) -> int:
     )
     assert route_modules, f"no API route modules found under {directory}"
     handler_count = 0
+    seen_handlers: set[tuple[str, str]] = set()
+    scanned_modules = {path.name for path in route_modules}
     for path in route_modules:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         imported = _dependency_names_from_source(tree)
@@ -1345,10 +1357,22 @@ def _scan_api_directory(directory: Path) -> int:
             if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                     and _route_decorators(node)):
                 handler_count += 1
-                assert _declares_principal_dependency(node, imported), (
-                    f"{path.name}:{node.name} declares no principal"
-                    " dependency"
-                )
+                seen_handlers.add((path.name, node.name))
+                if node.name not in _ANONYMOUS_HANDLERS.get(
+                        path.name, frozenset()):
+                    assert _declares_principal_dependency(
+                        node, imported), (
+                        f"{path.name}:{node.name} declares no principal"
+                        " dependency"
+                    )
+    stale = {
+        (module, handler)
+        for module, handlers in _ANONYMOUS_HANDLERS.items()
+        if module in scanned_modules
+        for handler in handlers
+        if (module, handler) not in seen_handlers
+    }
+    assert not stale, f"stale anonymous-handler exemptions: {sorted(stale)}"
     return handler_count
 
 

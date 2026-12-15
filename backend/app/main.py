@@ -48,6 +48,8 @@ from app.api.v1 import admin_clients as v1_admin_clients
 from app.api.v1 import admin_invitations as v1_admin_invitations
 from app.api.v1 import admin_projects as v1_admin_projects
 from app.api.v1 import auth as v1_auth
+from app.api.v1 import consents as v1_consents
+from app.api.v1 import invitations as v1_invitations
 from app.api.v1 import projects as v1_projects
 from app.core.config import check_environment, get_settings
 from app.core.logging import bind_request_id, configure_logging, get_request_id
@@ -376,6 +378,8 @@ def create_app() -> FastAPI:
     application.include_router(v1_admin_clients.router)
     application.include_router(v1_admin_projects.router)
     application.include_router(v1_admin_invitations.router)
+    application.include_router(v1_invitations.router)
+    application.include_router(v1_consents.router)
     return application
 
 
