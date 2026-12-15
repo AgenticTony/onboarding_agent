@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from app.models.ai_calls import AICall
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
+from app.models.consents import Consent
 from app.models.findings import Finding
 from app.models.invitations import Invitation
+from app.models.ratelimit import RateLimitBucket
 from app.models.requirements import (
     OpenQuestion,
     Requirement,
@@ -31,6 +33,7 @@ __all__ = [
     "AuditEvent",
     "Base",
     "Client",
+    "Consent",
     "Finding",
     "Invitation",
     "OpenQuestion",
@@ -38,6 +41,7 @@ __all__ = [
     "Organisation",
     "Project",
     "ProjectMember",
+    "RateLimitBucket",
     "Requirement",
     "RequirementEvidence",
     "TenantBase",

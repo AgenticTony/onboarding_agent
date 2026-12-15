@@ -43,6 +43,16 @@ without an explicit budget is bounded by; never "unlimited"), and
 with seats reserved for the interactive purposes and a typed timeout
 instead of an endless wait).
 
+The settings WO-07 adds: the four sliding-window limits for the
+invitation preview and acceptance routes (``PORTAL_RATE_LIMIT_*``,
+one budget per source address and one per presented token),
+``PORTAL_EMAIL_CONFIRMATION_CACHE_TTL_SECONDS`` (ceiling 300, enforced
+by validation so a user who confirms their address is accepted on the
+next attempt), and the three trust settings of the source-address rule
+— ``PORTAL_TRUSTED_PROXY_CIDRS``, ``PORTAL_BRIDGE_SECRET`` and
+``PORTAL_CLIENT_ADDRESS_HEADER`` — which all default to unset, and
+unset means the socket peer is the address.
+
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
 The database URL is required there since WO-04 S2 shipped the session
@@ -58,13 +68,14 @@ from __future__ import annotations
 
 import decimal
 import difflib
+import logging
 import os
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import ClassVar, Literal
 
 import pydantic
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_PREFIX = "PORTAL_"
@@ -88,6 +99,9 @@ DEFAULT_LLM_MONTHLY_COST_BUDGET = "25.00"
 
 class SettingsError(RuntimeError):
     """Raised when boot refuses the environment or the settings."""
+
+
+_logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -241,6 +255,37 @@ class Settings(BaseSettings):
     llm_gate_max_in_flight: int = Field(default=4, ge=1, le=64)
     llm_gate_reserved_interactive: int = Field(default=1, ge=0)
     llm_gate_wait_seconds: float = Field(default=30.0, ge=0, le=300.0)
+    # The sliding-window limits for the invitation preview and
+    # acceptance routes (WO-07 AC-5), one budget per source address
+    # and one per presented token. The window is seconds because a
+    # minute-granularity setting could not express "not yet" for a
+    # window the client is waiting out; the minimum of one second
+    # keeps the arithmetic honest. Attempts are counted, not
+    # successes: an unknown token consumes its allowance exactly like
+    # a known one.
+    rate_limit_address_max: int = Field(default=30, ge=1)
+    rate_limit_address_window_seconds: int = Field(default=600, ge=1)
+    rate_limit_token_max: int = Field(default=10, ge=1)
+    rate_limit_token_window_seconds: int = Field(default=600, ge=1)
+    # How long a confirmed email address stays cached per user before
+    # the acceptance route asks the Admin API again (WO-07 AC-2). The
+    # ceiling of five minutes is validation, not a comment: a value
+    # above 300 cannot load, because a user who confirms their address
+    # must be accepted on their next attempt without a deployment in
+    # between.
+    email_confirmation_cache_ttl_seconds: int = Field(
+        default=300, ge=1, le=300)
+    # The three trust settings of the source-address rule (WO-07
+    # AC-5). All three default to unset, and unset means: the socket
+    # peer is the client's address, whatever any forwarded header
+    # claims. A forwarded address is read — from the header named by
+    # ``client_address_header`` — only when the socket peer is inside
+    # ``trusted_proxy_cidrs`` or the request carries the right
+    # ``bridge_secret`` in ``X-Portal-Bridge-Secret``. The CIDR list
+    # is validated here so a typo fails boot, not a request.
+    trusted_proxy_cidrs: str | None = None
+    bridge_secret: str | None = None
+    client_address_header: str | None = None
 
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.
@@ -270,6 +315,73 @@ class Settings(BaseSettings):
                 " would starve every batch call"
             )
         return self
+
+    @field_validator("trusted_proxy_cidrs")
+    @classmethod
+    def _cidrs_must_parse(cls, value: str | None) -> str | None:
+        """Refuse a CIDR list that does not parse, at settings load.
+
+        Args:
+            value: The comma-separated networks, or ``None``/blank.
+
+        Returns:
+            The value, blank normalised to ``None``.
+
+        Raises:
+            ValueError: When any entry is not a network ``ipaddress``
+                can parse — the fail-closed direction is fewer trusted
+                proxies, but a setting that silently parsed to nothing
+                would be worse than either. Also when any entry's
+                prefix length is 0: ``0.0.0.0/0`` and ``::/0`` match
+                every address there is, so either would make every
+                peer a trusted proxy and the per-address budget
+                meaningless.
+
+        A bare address with no mask — ``10.0.0.1`` — is accepted, on
+        purpose: ``ipaddress`` reads it as ``10.0.0.1/32``, one exact
+        proxy trusted by name, which is a legitimate and narrower
+        configuration than its network. Only the every-address
+        networks are refused.
+        """
+        if value is None or not value.strip():
+            return None
+        import ipaddress
+
+        for piece in value.split(","):
+            network = ipaddress.ip_network(piece.strip())
+            if network.prefixlen == 0:
+                raise ValueError(
+                    "a trusted proxy network must not match every"
+                    f" address: {piece.strip()} trusts every peer, and"
+                    " the per-address rate budget would mean nothing")
+        return value
+
+    @field_validator("client_address_header")
+    @classmethod
+    def _header_must_be_a_name(cls, value: str | None) -> str | None:
+        """Normalise the header name; blank means unset.
+
+        Args:
+            value: The header name, or ``None``/blank.
+
+        Returns:
+            The stripped name, blank normalised to ``None``.
+
+        Raises:
+            ValueError: When the name carries a character a header
+                name cannot carry — a setting that would never match
+                any real header.
+        """
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if not all(char.isalnum() or char == "-" for char in stripped):
+            raise ValueError(
+                "the client address header name must be letters,"
+                " digits and hyphens")
+        return stripped
 
     @classmethod
     def setting_names(cls) -> frozenset[str]:
@@ -359,4 +471,35 @@ def get_settings() -> Settings:
     check_environment()
     settings = Settings()
     validate_required_for_production(settings)
+    _warn_unset_address_trust(settings)
     return settings
+
+
+def _warn_unset_address_trust(settings: Settings) -> None:
+    """Warn once, at a production boot, when the address rule is unset.
+
+    Behind any proxy the socket peer is the proxy, so with all three
+    trust settings unset every client shares the proxy's one
+    per-address budget — one busy visitor locks out every invitee for
+    the whole window. A warning does not stop that boot (the pipeline
+    carries the values only from WO-30), but the operator is told: one
+    line, naming the three settings and the consequence, and no
+    request data in it.
+
+    Args:
+        settings: The loaded settings; the warning fires once for
+            each process whose settings hold all three unset.
+    """
+    trust_unset = (
+        settings.trusted_proxy_cidrs is None
+        and settings.bridge_secret is None
+        and settings.client_address_header is None)
+    if settings.env == "production" and trust_unset:
+        _logger.warning(
+            "PORTAL_TRUSTED_PROXY_CIDRS, PORTAL_BRIDGE_SECRET and"
+            " PORTAL_CLIENT_ADDRESS_HEADER are all unset: behind a proxy"
+            " every client shares the proxy's one rate budget — set"
+            " PORTAL_BRIDGE_SECRET with"
+            " PORTAL_CLIENT_ADDRESS_HEADER=X-Portal-Client-Address for"
+            " the frontend bridge, or PORTAL_TRUSTED_PROXY_CIDRS for a"
+            " trusted proxy network")

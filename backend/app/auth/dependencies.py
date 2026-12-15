@@ -3,9 +3,11 @@
 Identity enters exactly here: ``HTTPBearer`` takes the Authorization
 header, the verifier checks it against the project's JWKS, and the
 resolver turns the verified subject into membership rows. Every
-route-level dependency builds on :func:`get_current_principal`, so
-there is no second path around it, and nothing in this module reads a
-cookie, a query parameter, a body or an editable claim.
+route-level dependency builds on :func:`get_verified_subject` or
+:func:`get_current_principal`, which itself builds on the former —
+one verification path, no second way around it — and nothing in this
+module reads a cookie, a query parameter, a body or an editable
+claim.
 
 Status codes, fail closed everywhere:
 
@@ -104,11 +106,19 @@ def reset_jwt_verifier() -> None:
     _verifier_from_settings.cache_clear()
 
 
-def get_current_principal(
+def get_verified_subject(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(_bearer)],
     verifier: Annotated[JWTVerifier, Depends(get_jwt_verifier)],
-) -> Principal:
-    """Verify the bearer credential and resolve it to a principal.
+) -> uuid.UUID:
+    """Verify the bearer credential and return its subject id.
+
+    The verification half of :func:`get_current_principal`, split out
+    for the routes that need a verified session without a membership:
+    invitation acceptance (WO-07) runs before any membership could
+    exist — the acceptance is what creates it — so it depends on this
+    and resolves nothing. The status codes, messages and headers are
+    :func:`get_current_principal`'s own, byte for byte, because a
+    caller cannot tell which dependency refused.
 
     Args:
         credentials: The Authorization header, parsed by
@@ -118,12 +128,11 @@ def get_current_principal(
         verifier: The process verifier (overridden in tests).
 
     Returns:
-        The principal the membership rows justify.
+        The verified subject's user id.
 
     Raises:
         HTTPException: 401 for a refused token; 503 when the verifier
-            cannot run; 403 ``not_a_member`` with no active
-            membership; 403 ``forbidden`` on an ambiguous membership.
+            cannot run.
     """
     try:
         user_id = verifier.verify_access_token(credentials.credentials)
@@ -143,8 +152,34 @@ def get_current_principal(
             "Authentication is temporarily unavailable.",
         )
     assert isinstance(user_id, uuid.UUID)
+    return user_id
+
+
+#: A verified session without a membership requirement (WO-07).
+VerifiedSubject = Annotated[uuid.UUID, Depends(get_verified_subject)]
+
+
+def get_current_principal(
+    subject: Annotated[uuid.UUID, Depends(get_verified_subject)],
+) -> Principal:
+    """Verify the bearer credential and resolve it to a principal.
+
+    Built on :func:`get_verified_subject`, so the two share one
+    verification path — there is no second way around it.
+
+    Args:
+        subject: The verified subject id.
+
+    Returns:
+        The principal the membership rows justify.
+
+    Raises:
+        HTTPException: 401 for a refused token; 503 when the verifier
+            cannot run; 403 ``not_a_member`` with no active
+            membership; 403 ``forbidden`` on an ambiguous membership.
+    """
     try:
-        principal = resolve_principal(user_id)
+        principal = resolve_principal(subject)
     except AmbiguousMembershipError:
         logger.warning("ambiguous membership refused")
         _raise(

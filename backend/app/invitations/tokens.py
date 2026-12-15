@@ -34,6 +34,12 @@ import secrets
 #: How many random bytes one invitation token carries.
 TOKEN_BYTES = 32
 
+#: The encoded token's length: URL-safe base64 without padding — four
+#: characters per three bytes, the padding dropped — which is 43 for
+#: 32 bytes. The shape a presented token must have before anything
+#: looks it up (WO-07).
+TOKEN_LENGTH = 4 * ((TOKEN_BYTES + 2) // 3) - (3 - TOKEN_BYTES % 3) % 3
+
 #: The path an invitation URL appends after the configured base. The
 #: client-facing page behind it is WO-07's; the shape of the link is
 #: this order's, because the link is what the creation returns.
@@ -61,15 +67,18 @@ def hash_invitation_token(token: str) -> str:
 
     Args:
         token: The URL-safe token string, as generated and as a client
-            presents it back.
+            presents it back. Any `str` — the function is total: a
+            digest must not be able to raise. Real tokens are ASCII,
+            so encoding them as UTF-8 produces the same bytes and the
+            same digest the ledger has always stored; a non-ASCII
+            presentation digests to some stable value instead of
+            blowing up in the middle of a route.
 
     Returns:
         The 64-character hexadecimal digest — the only form ever
-        stored, compared or audited. SHA-256 over the encoded ASCII
-        bytes (``hashlib`` documentation, "Usage"): the same hash a
-        later order computes from what the client presents.
+        stored, compared or audited.
     """
-    return hashlib.sha256(token.encode("ascii")).hexdigest()
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def build_invitation_url(base: str, token: str) -> str:

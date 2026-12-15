@@ -20,10 +20,8 @@ alone. A client principal never reaches any of this — the
 organisation-member gate refuses every project-only principal with
 403 before an id is probed.
 
-**The status rule (owner-confirmed 2026-12-14).** The order's wording
-says every invitation moves the project to ``invited``; the confirmed
-rule this route implements is narrower and is recorded as a deviation
-from that wording: a ``draft`` project moves to ``invited`` when its
+**The status rule (owner-confirmed 2026-12-14; the order states it).**
+A ``draft`` project moves to ``invited`` when its
 first invitation is created, through the closed state machine with its
 audit event, and a project in any other state keeps its status — the
 invitation is created and no transition is attempted. No edge is added
@@ -227,8 +225,7 @@ def create_invitation(
     written nothing. A ``draft`` project moves to ``invited`` through
     the closed state machine, with one audit event for the move; any
     other status is kept, no transition is attempted (the
-    owner-confirmed rule the module docstring records as a deviation
-    from the order's wording), and a ``draft`` project that left
+    owner-confirmed rule the order states), and a ``draft`` project that left
     ``draft`` for a live status under this very request keeps that
     status and still gets its invitation. The pair's earlier pending
     invitations are revoked by the same transaction — each with its

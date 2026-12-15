@@ -65,8 +65,11 @@ FOUNDATION_TABLES = set(TENANT_TABLES)
 # The published allowlist: tables that carry no organisation_id column.
 # ``organisations`` is the tenant root — its primary key *is* the
 # organisation identifier — and ``alembic_version`` is Alembic's own book
-# keeping, not application data.
-ORGANISATION_ID_ALLOWLIST = {"alembic_version", "organisations"}
+# keeping, not application data, and ``rate_limit_buckets`` (WO-07) is the
+# sliding-window limiter's state, written before a principal exists and
+# belonging to no tenant.
+ORGANISATION_ID_ALLOWLIST = {
+    "alembic_version", "organisations", "rate_limit_buckets"}
 
 PROJECT_STATUSES = (
     "draft", "invited", "in_progress", "discovery_complete",
@@ -1823,8 +1826,10 @@ def test_ac_6_postgres() -> None:
                 # every step — never TRUNCATE, REFERENCES, TRIGGER,
                 # MAINTAIN, and never UPDATE or DELETE on audit_events.
                 # Every revision applies the same global package, so
-                # the upgrade path cannot drift below it either.
-                allowed = set(documented_dml[table].split(", "))
+                # the upgrade path cannot drift below it either. A
+                # table no module documents a grant for (the limiter's)
+                # must hold nothing at all.
+                allowed = set(documented_dml.get(table, "").split(", "))
                 for privilege in _ALL_TABLE_PRIVILEGES:
                     holds = _scalar(
                         url,
@@ -1958,7 +1963,7 @@ def test_ac_6_postgres() -> None:
             with engine.connect() as connection:
                 for table in sorted(tenant_tables):
                     allowed = set(
-                        documented_dml[table].split(", ")
+                        documented_dml.get(table, "").split(", ")
                     )
                     for privilege in _ALL_TABLE_PRIVILEGES:
                         holds = connection.execute(

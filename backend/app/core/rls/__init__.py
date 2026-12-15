@@ -26,7 +26,12 @@ and the working roles write, and a project member has no policy on it
 at all. The ai_calls module (WO-12 S2) owns the model-usage ledger: an
 organisation member reads their own organisation's rows,
 ``authenticated`` holds SELECT only, and no project-member policy
-exists at all — the ledger is written on the service path.
+exists at all — the ledger is written on the service path. The
+consents module (WO-07) owns ``consents``: organisation members read,
+project members read and insert their own rows, and no one updates or
+deletes a consent. The rate-limit module (WO-07) owns
+``rate_limit_buckets``: fail-closed and nothing else — the limiter
+runs before a principal exists, on the service path alone.
 """
 
 from __future__ import annotations
@@ -37,10 +42,12 @@ from sqlalchemy.engine import Connection
 
 from app.core.rls import (
     ai_call_policies,
+    consents_policies,
     discovery_policies,
     foundation,
     invitation_policies,
     member_policies,
+    ratelimit_policies,
 )
 
 
@@ -72,12 +79,14 @@ class PolicyModule(Protocol):
 # first: fail_closed_statements routes to the first module that
 # declares a table, and fail-closed ownership of the foundation tables
 # is the foundation module's to keep. The discovery and invitation
-# modules run after the member module, and the ai_calls module last:
-# their policies call the membership helpers the member module
-# provisions in the private schema.
+# modules run after the member module, and their policies and triggers
+# call the membership helpers the member module provisions in the
+# private schema. The consents module likewise calls those helpers; the
+# rate-limit module grants nothing at all; the ai_calls module's ledger
+# is written on the service path alone.
 RLS_MODULES: tuple[PolicyModule, ...] = (
     foundation, member_policies, discovery_policies, invitation_policies,
-    ai_call_policies,
+    consents_policies, ratelimit_policies, ai_call_policies,
 )
 
 

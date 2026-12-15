@@ -1,10 +1,10 @@
-"""The Supabase Admin API seam (WO-06 AC-1).
+"""The Supabase Admin API seam (WO-06 AC-1, WO-07 AC-2).
 
-One function — :func:`get_or_create_user_by_email` — takes an email
-and returns the Supabase user id, looked up or created through the
-Auth Admin API. It is the only place the bootstrap command reaches
-Supabase, tests substitute it with a stub, and no test ever opens a
-socket: the one HTTP call lives in
+Two functions — :func:`get_or_create_user_by_email` for the bootstrap
+command and :func:`get_confirmed_email` for invitation acceptance —
+are the only places the application reaches Supabase's Auth Admin
+API. Tests substitute them with stubs, and no test ever opens a
+socket: the one HTTP exchange lives in
 :meth:`SupabaseAdminClient._request` and nothing else in the
 repository calls it.
 
@@ -24,6 +24,9 @@ user up by email — there is no by-email endpoint — and
 set because the operator bootstrapping their own owner has asserted
 the address; a 422 answers that the user already exists, which the
 lookup missed only through a race, so it is re-read once and returned.
+WO-07 adds ``GET /auth/v1/admin/users/{id}``: the user object by id,
+whose ``email`` and ``email_confirmed_at`` decide whether a verified
+subject's confirmed address may open the invitation it presents.
 """
 
 from __future__ import annotations
@@ -142,6 +145,31 @@ class SupabaseAdminClient:
         if user_id is not None:
             return user_id
         raise SupabaseAdminError("the create answer carried no user id")
+
+    def get_user_by_id(self, user_id: uuid.UUID) -> dict[str, Any]:
+        """Return one user's Admin API object, by id.
+
+        Args:
+            user_id: The Supabase user id — the verified token's own
+                subject, never a value from a request body.
+
+        Returns:
+            The user object the Auth Admin API returns: ``id``,
+            ``email``, ``email_confirmed_at`` and the rest. The
+            caller judges the fields; this method only fetches.
+
+        Raises:
+            SupabaseAdminError: On any transport failure or non-200
+                answer — a missing user included, because a subject
+                whose user row is gone is the provider's problem to
+                report, not this application's to guess at.
+        """
+        status, body = self._request(
+            "GET", f"/auth/v1/admin/users/{user_id}")
+        if status != 200:
+            raise SupabaseAdminError(
+                f"Admin API answered {status}")
+        return body
 
     def _find_user_by_email(self, email: str) -> uuid.UUID | None:
         """Scan the Admin API's user list for one email.
@@ -273,3 +301,54 @@ def get_or_create_user_by_email(
     client = SupabaseAdminClient(
         settings.supabase_url, settings.supabase_service_key)
     return client.get_or_create_user_by_email(email)
+
+
+def get_confirmed_email(
+    user_id: uuid.UUID, settings: Settings | None = None,
+) -> str | None:
+    """Return the user's confirmed address, or ``None`` when unconfirmed.
+
+    The second seam function (WO-07): the acceptance route calls it —
+    through the cache — to learn whether the verified subject's
+    address is confirmed and what it is, because an invitation is
+    bound to one mailbox and only a confirmed mailbox may open it.
+    ``email_confirmed_at`` is absent when the address is not
+    confirmed (supabase.com, Auth Admin API: the user object carries
+    ``email``, ``email_confirmed_at``), which is the ``None`` return —
+    a quiet refusal the caller answers like every other refusal. Any
+    outage is loud: :class:`SupabaseAdminError` propagates and the
+    route fails closed at 503, having written nothing.
+
+    Args:
+        user_id: The verified subject's Supabase user id.
+        settings: The settings to read; the process's own when
+            ``None``.
+
+    Returns:
+        The confirmed address, or ``None`` when the address is not
+        confirmed.
+
+    Raises:
+        SupabaseAdminError: When the service key or the project URL is
+            unset, the Admin API cannot be used, or a confirmed user
+            carries no usable address — a provider inconsistency this
+            application refuses to guess around.
+    """
+    if settings is None:
+        from app.core.config import get_settings
+
+        settings = get_settings()
+    if not settings.supabase_service_key or not settings.supabase_url:
+        raise SupabaseAdminError(
+            "the Admin API is not configured: PORTAL_SUPABASE_SERVICE_KEY"
+            " and PORTAL_SUPABASE_URL must both be set")
+    client = SupabaseAdminClient(
+        settings.supabase_url, settings.supabase_service_key)
+    user = client.get_user_by_id(user_id)
+    if user.get("email_confirmed_at") is None:
+        return None
+    email = user.get("email")
+    if not isinstance(email, str) or not email:
+        raise SupabaseAdminError(
+            "the Admin API reports a confirmed user with no address")
+    return email
