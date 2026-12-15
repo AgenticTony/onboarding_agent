@@ -382,6 +382,7 @@ Rules that keep the legs honest:
 |---|---|---|
 | A client reads another client's data | Row-level security on every tenant table; principals from membership rows; non-enumerable 404s | Postgres-leg trap tests, WO-31 J6 |
 | A leaked invitation link is used by someone else | Invitation bound to an email; sign-in by a code sent to that address; hashed single-use token; expiry; revocation; `no-referrer`; rate limit | WO-06, WO-07 |
+| A live invitation token reveals the address it was sent to | The address is answered by one anonymous route, only for a `valid` or `used` invitation, behind the preview's rate limits, and never through the browser bridge; the page shows it masked | WO-10 |
 | Instructions hidden in a message or document | No tools for the model; structured output validated on the server; verbatim-quote evidence rule; untrusted-data wrapping; document proposals never auto-confirmed | WO-13, WO-18 |
 | A malicious file | Quarantine until scanned; type from content; size, member and pixel caps; DTD refusal; downloads as attachments with `nosniff` | WO-16, WO-17 |
 | Token theft through script injection | Http-only cookie; server-held access token; content security policy; Markdown without raw HTML | WO-08, WO-23, WO-27 |

@@ -58,7 +58,7 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | merged 2026-12-15 (PR #24) |
 | **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | merged 2026-12-15 (PR #23) |
 | **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | not started |
-| **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08 | auth, privacy | M | not started |
+| **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08, WO-09 | auth, privacy | M | not started |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
 | **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | merged (S1 2026-12-14, PR #14; S2 2026-12-15, PR #21) |
 | **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | not started |
@@ -114,8 +114,8 @@ M1 is 46 build sessions. Run one after another they take 46 session-lengths; wit
 | 3 | WO-05 [1], WO-11 [2] |
 | 4 | WO-06 [2] |
 | 5 | WO-08 [1], WO-12 [2], WO-07 [1] |
-| 6 | WO-09 [1], WO-10 [1] |
-| 7 | WO-13 [2], WO-16 [2], WO-26 [1] |
+| 6 | WO-09 [1] |
+| 7 | WO-10 [1], WO-13 [2], WO-16 [2], WO-26 [1] |
 | 8 | WO-17 [1], WO-14 [1], WO-27 [3] |
 | 9 | WO-18 [3], WO-15 [1] |
 | 10 | WO-28 [1] |
@@ -432,32 +432,34 @@ Owner steps (not buildable by a session):
 
 ### WO-10 — Client screens for invitation acceptance and onboarding
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-07, WO-08 · **Risk:** `auth`, `privacy` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-07, WO-08, WO-09 · **Risk:** `auth`, `privacy` · **Size:** M
 
-The client's first five minutes. The invitation page says who is asking and what will happen, gets consent, and signs the client in with a code sent to the invited address; the landing page then explains the interview before anything is recorded or sent.
+The client's first five minutes. The invitation page says who is asking and what will happen, gets consent, and signs the client in with a code sent to the invited address; the landing page then explains the interview before anything is recorded or sent. The client never types an address (ADR-032), so the order also delivers the one backend route that the sign-in needs (AC-7).
 
-**Read first (official documentation):** Supabase (supabase.com): sign in with email OTP and magic link, `verifyOtp`, the confirm route, email templates · Next.js (nextjs.org): route metadata, redirects · HTML (developer.mozilla.org): `referrerpolicy`, `autocomplete` values · WAI-ARIA Authoring Practices (w3.org)
+**Read first (official documentation):** Supabase (supabase.com): sign in with email OTP and magic link (`signInWithOtp` and `shouldCreateUser`), `verifyOtp`, the PKCE flow and the callback route, email templates, auth rate limits · Next.js (nextjs.org): route handlers, route metadata, redirects · HTML (developer.mozilla.org): `referrerpolicy`, `autocomplete` values · WAI-ARIA Authoring Practices (w3.org)
 
 **Acceptance criteria** (command checks run from the repository root):
 
-- AC-1 `/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control. *(check: `cd frontend && node --import tsx --test tests/wo10_invite.test.ts`)*
-- AC-2 Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time. *(check: `cd frontend && node --import tsx --test tests/wo10_signin.test.ts`)*
+- AC-1 `/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired or revoked invitation shows a specific message with a contact hint and no sign-in control; a used invitation says it has already been accepted and still offers sign-in, because that is how the person who accepted it comes back. *(check: `cd frontend && node --import tsx --test tests/wo10_invite.test.ts`)*
+- AC-2 Sign-in is an emailed one-time code, and the client never types or edits an address: the page sends the invitation token to a route handler, which takes the invited address from the address endpoint (AC-7) and calls `signInWithOtp` on the server for that address alone, creating the client's sign-in identity at the first request; the six-digit code is verified on the server with `verifyOtp`; the emailed magic link is accepted through the `/auth/callback` route and brings the client back to the invitation; the provider's 60-second resend limit is honoured and a rate-limit error shows the waiting time. The page never receives the address: the address endpoint is not in the browser bridge's allowlist. *(check: `cd frontend && node --import tsx --test tests/wo10_signin.test.ts`)*
 - AC-3 After sign-in the page calls the accept endpoint once, records consent through the consent endpoint and lands on `/p/{projectId}`; a refusal shows the generic refusal text and never reveals which condition failed. *(check: `cd frontend && node --import tsx --test tests/wo10_accept.test.ts`)*
 - AC-4 The onboarding landing shows a welcome message, a plain-language explanation of the discovery process, an estimated duration derived from the number of uncovered essential areas, the progress summary, the privacy and recording statement and a visible text option; nothing is recorded or streamed before the client acts. *(check: `cd frontend && node --import tsx --test tests/wo10_landing.test.ts`)*
 - AC-5 The invitation route sets `Referrer-Policy: no-referrer` and the token is replaced in the address bar by the project URL after acceptance (tests assert the route metadata and the redirect target). *(check: `cd frontend && node --import tsx --test tests/wo10_referrer.test.ts`)*
 - AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --import tsx --test tests/wo10_a11y.test.ts`)*
+- AC-7 `POST /api/v1/invitations/address` takes the token in the request body, never in a URL, and answers the invited address for a `valid` or `used` invitation; an expired, revoked or unknown invitation is the same generic 404 as the preview, and the route sits behind the preview's rate limits. *(check: `cd backend && .venv/bin/python -m pytest -q tests/test_wo10.py`)*
 
-**Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/app/auth/**`
+**Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/app/auth/**`, `frontend/src/app/api/auth/**`, `backend/app/api/v1/invitations.py`, `backend/tests/test_wo10.py`, `README.md`
 
 **Out of scope:**
 
 - The interview screen itself (WO-15).
-- No password sign-in for clients and no self-service registration.
+- No password sign-in for clients, and no self-service registration: a client's sign-in identity is created only by the first code request for their invitation.
 - No reminder emails for pending invitations.
 
 Owner steps (not buildable by a session):
 
 1. Receive a real invitation mail on a phone and on a laptop, open the link in the same browser and in another one, and record in the execution record which path worked and how long delivery took.
+2. In the provider project, before the first real invitation: a sign-in email template that shows the six-digit code, and a first code request that creates the sign-in identity of an address the provider has never seen; record what was set.
 
 ### WO-11 — Discovery framework, coverage and planner
 

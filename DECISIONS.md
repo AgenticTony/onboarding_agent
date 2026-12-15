@@ -37,6 +37,7 @@ One record per decision that shaped the product: what was decided, why, and what
 | [ADR-029](#adr-029--httpx2-is-the-http-client) | HTTP client | decided 2026-12-14 |
 | [ADR-030](#adr-030--production-is-the-default-environment) | Default environment | decided 2026-12-14 |
 | [ADR-031](#adr-031--the-whole-session-lives-in-an-http-only-cookie) | Where the session is stored | decided 2026-12-14 · amends ADR-010 |
+| [ADR-032](#adr-032--the-invitation-page-is-given-its-address-by-token) | How the client's code is requested | decided 2026-12-15 · adds to ADR-004 |
 
 ---
 
@@ -339,3 +340,13 @@ One record per decision that shaped the product: what was decided, why, and what
 **Because.** Supabase's documentation has no guide for that split. It describes http-only cookies as "limited support", to be had by replacing the client's storage on the server, and its documented Next.js setup keeps the whole session in cookies and refreshes it in the proxy. The split would depend on the library's internal session format, and on Vercel every cold server instance would have to refresh before it could act. Page scripts still cannot read any token. The owner chose this on 2026-12-14, before WO-08 started.
 
 **Consequences.** WO-08 AC-1 and ARCHITECTURE.md §9 say so. `SameSite=Lax` is required, not optional: the sign-in link arrives as a navigation from an email, and the PKCE verifier cookie must travel with it. ADR-010's other decisions, one origin and the bridge, stand.
+
+### ADR-032 — The invitation page is given its address by token
+
+**Status:** decided 2026-12-15 · **Adds to:** ADR-004.
+
+**Decision.** The client never types or edits an email address. The invitation page sends only its token to a route handler of this application; the handler asks the portal for the invited address (`POST /api/v1/invitations/address`, which answers a `valid` or `used` invitation and nothing else) and calls the provider itself for that address alone. The first request creates the client's sign-in identity. The code step stays, so ADR-004 is unchanged.
+
+**Because.** WO-10 as first written asked the page to request a code "for the invitation email", but nothing gave it that address: the preview answers a masked one and, by WO-07's contract, no other field, and the link carries only the token. Typing the address would be a step the client can get wrong, and an editable address would let a request name any mailbox. A link that signs in by itself stays rejected (ADR-004). The owner chose the prefill on 2026-12-15, before WO-10 started; the route that keeps the address out of the browser, and the sign-in control on a used invitation, came with it.
+
+**Consequences.** WO-10 AC-2 and AC-7. The address never reaches the browser: the route is not in the bridge's allowlist. Whoever holds a live invitation token and calls the portal's API directly can learn the invited address; it stays masked on screen and the route is rate limited like the preview. A used invitation keeps its sign-in control, because the invitation link is also how a client comes back; the accept route already answers for the accepting user alone. The provider project must send the six-digit code and must let the first request create the identity (WO-10's owner step).
