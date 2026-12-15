@@ -45,5 +45,22 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          PORTAL_API_BASE_URL: http://api.test
+          # Canary values for every server-only setting: the build needs none
+          # of them, and the scan below fails if any reaches the browser. The
+          # backend address must be https, because `next build` runs in
+          # production mode and refuses http there.
+          PORTAL_API_BASE_URL: https://api.test
+          PORTAL_SUPABASE_URL: https://canary-project.supabase.co
+          PORTAL_SUPABASE_PUBLISHABLE_KEY: sb_publishable_canary_00000000000000000000
+          PORTAL_BRIDGE_SECRET: canary-bridge-secret-00000000000000000000
+          PORTAL_APP_ORIGIN: https://canary-app.example.com
           NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Scan the client bundle for server-only values
+        run: node --import tsx tests/scan-client-bundle.ts
+        env:
+          PORTAL_API_BASE_URL: https://api.test
+          PORTAL_SUPABASE_URL: https://canary-project.supabase.co
+          PORTAL_SUPABASE_PUBLISHABLE_KEY: sb_publishable_canary_00000000000000000000
+          PORTAL_BRIDGE_SECRET: canary-bridge-secret-00000000000000000000
+          PORTAL_APP_ORIGIN: https://canary-app.example.com
