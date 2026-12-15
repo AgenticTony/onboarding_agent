@@ -2,7 +2,7 @@
 
 A multi-client web application in which a client describes a software project to an AI interview agent, and a development organisation receives an approved, evidence-backed requirements document and a handover package. The client can answer by text; voice follows on the same engine.
 
-**Status:** planning complete, backend and frontend skeletons and the database core with row-level security in place (2026-12-14). M1 is the text-first release, in English and Swedish; see the milestone table in `PRD.md` §12. The repository is public: nothing confidential belongs in it.
+**Status:** in build since 2026-12-14, and not open to clients yet. Which work orders are merged is in the queue table of `BUILD-ORDER.md`. M1 is the text-first release, in English and Swedish; see the milestone table in `PRD.md` §12. The repository is public: nothing confidential belongs in it.
 
 ## Start here
 
