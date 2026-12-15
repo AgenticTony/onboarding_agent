@@ -53,6 +53,12 @@ next attempt), and the three trust settings of the source-address rule
 ``PORTAL_CLIENT_ADDRESS_HEADER`` — which all default to unset, and
 unset means the socket peer is the address.
 
+The setting WO-13 adds: ``PORTAL_JOBS_DRAINER`` — ``off`` (the
+default, and what tests and CI run) or ``thread`` (one drainer thread
+inside the API process, started and stopped by the application's
+lifespan). The foreground worker command shares the loop and reads no
+setting of its own.
+
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
 The database URL is required there since WO-04 S2 shipped the session
@@ -286,6 +292,13 @@ class Settings(BaseSettings):
     trusted_proxy_cidrs: str | None = None
     bridge_secret: str | None = None
     client_address_header: str | None = None
+    # The job drainer's mode (WO-13 AC-2): "off" — the default —
+    # starts no drainer, which is what tests and CI run (they drive
+    # drain_once directly); "thread" starts one drainer thread inside
+    # the API process, stopped by the application's lifespan at
+    # shutdown. The third way to run a drainer — python -m app.worker,
+    # in the foreground as its own process — reads no setting at all.
+    jobs_drainer: Literal["off", "thread"] = "off"
 
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.
@@ -315,6 +328,23 @@ class Settings(BaseSettings):
                 " would starve every batch call"
             )
         return self
+
+    @field_validator("jobs_drainer", mode="before")
+    @classmethod
+    def _blank_drainer_is_off(cls, value: object) -> object:
+        """Normalise a blank drainer value to ``off``.
+
+        Args:
+            value: The raw value, from the environment or a file.
+
+        Returns:
+            ``off`` for an unset-looking blank; anything else passes
+            through to the Literal, which refuses what is neither
+            ``off`` nor ``thread``.
+        """
+        if isinstance(value, str) and not value.strip():
+            return "off"
+        return value
 
     @field_validator("trusted_proxy_cidrs")
     @classmethod

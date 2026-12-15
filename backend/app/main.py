@@ -33,7 +33,8 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -339,15 +340,52 @@ def _request_id_headers(request_id: str) -> dict[str, str] | None:
     return {"X-Request-Id": request_id} if request_id else None
 
 
+@asynccontextmanager
+async def _jobs_drainer_lifespan(
+        application: FastAPI) -> AsyncIterator[None]:
+    """Run the job drainer thread inside the API when told to (WO-13).
+
+    ``PORTAL_JOBS_DRAINER=thread`` starts one drainer thread here, on
+    startup, and stops it here, at shutdown: the stop event is set,
+    the job the thread is in finishes and its outcome is recorded, and
+    the thread is joined with a timeout — a handler wedged past the
+    join is left to the lease's recovery, never cancelled. The default
+    starts nothing: tests and CI drive ``drain_once`` directly, and
+    ``python -m app.worker`` runs the same loop as its own process.
+
+    Args:
+        application: The application whose state carries the running
+            drainer, so a test can observe the thread's lifecycle.
+    """
+    drainer = None
+    if get_settings().jobs_drainer == "thread":
+        from app.jobs.drainer import DrainerThread
+
+        drainer = DrainerThread()
+        drainer.start()
+        application.state.jobs_drainer = drainer
+    try:
+        yield
+    finally:
+        if drainer is not None:
+            if not drainer.stop():
+                logger.warning(
+                    "the job drainer thread did not stop within its"
+                    " join timeout: leaving it to the lease's recovery")
+            application.state.jobs_drainer = None
+
+
 def create_app() -> FastAPI:
     """Create the application.
 
     Boot starts here: the settings load and validate, the environment guard
     refuses unknown ``PORTAL_*`` variables, logging is configured once, and
     the request-id middleware, the error handlers and the health router are
-    registered. The API reference (docs, OpenAPI, redoc) is served only in
-    ``dev``: this API is same-origin behind the bridge and has no anonymous
-    reader. Later orders extend this function; they do not replace it.
+    registered. The lifespan starts the job drainer thread only when
+    ``PORTAL_JOBS_DRAINER=thread`` (WO-13); the default starts nothing. The
+    API reference (docs, OpenAPI, redoc) is served only in ``dev``: this API
+    is same-origin behind the bridge and has no anonymous reader. Later
+    orders extend this function; they do not replace it.
 
     Returns:
         The application, ready for uvicorn or for a test client.
@@ -360,6 +398,7 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="AI Client Discovery Portal API",
         version="0.1.0",
+        lifespan=_jobs_drainer_lifespan,
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
