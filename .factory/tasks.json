@@ -1152,7 +1152,8 @@
       "status": "draft",
       "depends_on": [
         "WO-07",
-        "WO-08"
+        "WO-08",
+        "WO-09"
       ],
       "risk": [
         "auth",
@@ -1173,13 +1174,17 @@
           "frontend/src/components/privacy/**",
           "frontend/src/i18n/**",
           "frontend/tests/**",
-          "frontend/src/app/auth/**"
+          "frontend/src/app/auth/**",
+          "frontend/src/app/api/auth/**",
+          "backend/app/api/v1/invitations.py",
+          "backend/tests/test_wo10.py",
+          "README.md"
         ]
       },
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "`/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired, revoked or used invitation shows a specific message with a contact hint and no sign-in control.",
+          "text": "`/invite/[token]` shows the project title, the organisation name and the masked email from the preview endpoint with the privacy notice and a required consent checkbox; an expired or revoked invitation shows a specific message with a contact hint and no sign-in control; a used invitation says it has already been accepted and still offers sign-in, because that is how the person who accepted it comes back.",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --import tsx --test tests/wo10_invite.test.ts",
@@ -1188,7 +1193,7 @@
         },
         {
           "id": "AC-2",
-          "text": "Sign-in is an emailed one-time code: the page calls `signInWithOtp` for the invitation email only (the address is never editable on the client), verifies the six-digit code with `verifyOtp`, and also accepts the emailed magic link through the `/auth/confirm` route; it honours the provider's 60-second resend limit and shows a rate-limit error with the waiting time.",
+          "text": "Sign-in is an emailed one-time code, and the client never types or edits an address: the page sends the invitation token to a route handler, which takes the invited address from the address endpoint (AC-7) and calls `signInWithOtp` on the server for that address alone, creating the client's sign-in identity at the first request; the six-digit code is verified on the server with `verifyOtp`; the emailed magic link is accepted through the `/auth/callback` route and brings the client back to the invitation; the provider's 60-second resend limit is honoured and a rate-limit error shows the waiting time. The page never receives the address: the address endpoint is not in the browser bridge's allowlist.",
           "check": {
             "type": "command",
             "ref": "cd frontend && node --import tsx --test tests/wo10_signin.test.ts",
@@ -1230,16 +1235,29 @@
             "ref": "cd frontend && node --import tsx --test tests/wo10_a11y.test.ts",
             "expect": "exit 0"
           }
+        },
+        {
+          "id": "AC-7",
+          "text": "`POST /api/v1/invitations/address` takes the token in the request body, never in a URL, and answers the invited address for a `valid` or `used` invitation; an expired, revoked or unknown invitation is the same generic 404 as the preview, and the route sits behind the preview's rate limits.",
+          "check": {
+            "type": "command",
+            "ref": "cd backend && .venv/bin/python -m pytest -q tests/test_wo10.py",
+            "expect": "exit 0"
+          }
         }
       ],
       "out_of_scope": [
         "The interview screen itself (WO-15).",
-        "No password sign-in for clients and no self-service registration.",
+        "No password sign-in for clients, and no self-service registration: a client's sign-in identity is created only by the first code request for their invitation.",
         "No reminder emails for pending invitations."
       ],
       "owner_steps": [
         {
           "text": "Receive a real invitation mail on a phone and on a laptop, open the link in the same browser and in another one, and record in the execution record which path worked and how long delivery took.",
+          "done": false
+        },
+        {
+          "text": "In the provider project, before the first real invitation: a sign-in email template that shows the six-digit code, and a first code request that creates the sign-in identity of an address the provider has never seen; record what was set.",
           "done": false
         }
       ],
