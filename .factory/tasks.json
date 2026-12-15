@@ -2333,7 +2333,7 @@
       "acceptance": [
         {
           "id": "AC-1",
-          "text": "Finding types are the seven of PRD §4.3 (`missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `privacy_security_risk`, `scope_boundary`), each with status `open`, `resolved`, `accepted_risk` or `dismissed`, a severity and a stable key; re-running detection never duplicates an open finding.",
+          "text": "Finding types are the seven of PRD §4.3 (`missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `security_privacy_risk`, `unclear_boundary`), each with status `open`, `resolved`, `accepted_risk` or `dismissed`, a severity and a stable key; re-running detection never duplicates an open finding.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo19.py::test_ac_1"
