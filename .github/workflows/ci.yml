@@ -5,6 +5,12 @@
 # public and anyone can open a pull request, so this workflow never uses a
 # trigger that runs fork code with this repository's token, and it uses no
 # repository secrets at all.
+#
+# It pulls its two images — the Postgres service and the base image of the
+# docker job — from a mirror of Docker Hub. GitHub's hosted runners carry a
+# Docker Hub login, and on 2026-12-16 the registry refused it platform-wide:
+# every job that pulls an image failed before its first step ran. The mirror
+# serves the same manifest and asks for no credential.
 name: Backend CI
 
 on:
@@ -40,7 +46,12 @@ jobs:
             pytest_report_args: --junitxml=/tmp/pytest-postgres.xml
     services:
       postgres:
-        image: postgres:17
+        # The official image on a mirror of Docker Hub (the reason is at the
+        # top of this file). The mirror is a cache with no availability
+        # promise: if it ever lacks this image, the job fails at once, before
+        # any step runs, and the unqualified name `postgres:17` restores the
+        # pull from Docker Hub.
+        image: mirror.gcr.io/library/postgres:17
         env:
           # Trust authentication instead of a password: the container is
           # ephemeral, single-job, and reachable only from this job's
@@ -138,7 +149,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build the image
-        run: docker build -t oap-backend ./backend
+        # The Dockerfile's own base image, named on the same mirror as the
+        # Postgres service (the reason is at the top of this file). Every
+        # other build — a local one, the deployment's — uses the Dockerfile's
+        # default and pulls the base from Docker Hub.
+        run: docker build --build-arg BASE_IMAGE=mirror.gcr.io/library/python:3.12-slim -t oap-backend ./backend
       - name: Run the container, request /health, prove the user is not root
         run: |
           # The image boots in production (ADR-030), and production has

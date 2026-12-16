@@ -249,10 +249,20 @@ def test_ac_4_deployment_contract_pinned_in_source() -> None:
     Slim base image, production lock only, non-root user; a backend job
     with ruff and the suite on SQLite and a Postgres service; a docker
     job that builds the image and requests ``/health``; no frontend job;
-    no password anywhere in the CI database setup.
+    no password anywhere in the CI database setup; and no image pulled
+    from Docker Hub, whose login GitHub's hosted runners carry and which
+    the registry refused platform-wide on 2026-12-16, stopping every job
+    before its first step.
     """
     dockerfile = (BACKEND / "Dockerfile").read_text(encoding="utf-8")
-    assert re.search(r"(?m)^FROM python:3\.12-slim", dockerfile)
+    # The base is the official slim image, and only the build argument
+    # BASE_IMAGE may name it elsewhere: CI passes the same image on a
+    # mirror of Docker Hub, while a local build and the deployment pull
+    # it from Docker Hub under its own name.
+    assert re.search(r"(?m)^ARG BASE_IMAGE=python:3\.12-slim$", dockerfile)
+    from_lines = [line.rstrip() for line in dockerfile.splitlines()
+                  if line.startswith("FROM")]
+    assert from_lines == ["FROM ${BASE_IMAGE}"]
     assert "-r requirements.lock" in dockerfile
     assert "requirements.dev.lock" not in dockerfile
     assert "requirements.txt" not in dockerfile
@@ -286,7 +296,22 @@ def test_ac_4_deployment_contract_pinned_in_source() -> None:
     assert matrix, "no matrix database line in the backend job"
     legs = [leg.strip() for leg in matrix.group("legs").split(",")]
     assert legs == ["sqlite", "postgres"]
-    assert "image: postgres:17" in backend
+    # every image the workflow pulls names a registry host, and names the
+    # official image: an unqualified name is pulled from Docker Hub
+    images = re.findall(r"(?m)^\s*image:\s*(\S+)\s*$", workflow)
+    assert images, "the workflow names no service image"
+    assert "image: " in backend, "the backend job has no service image"
+    assert [image for image in images if "library/postgres:17" in image], (
+        f"no Postgres 17 service image among {images}")
+    for image in images:
+        # as the image reference grammar decides it: a first component
+        # holding a dot or a port, or the word localhost, is a registry;
+        # anything else is a path on Docker Hub
+        parts = image.split("/", 1)
+        registry = parts[0] if len(parts) == 2 else ""
+        assert "." in registry or ":" in registry or registry == "localhost", (
+            f"{image} names no registry host, so it is pulled from Docker"
+            " Hub")
     assert "pg_isready" in backend
     # the database URL reaches exactly the postgres leg of the matrix
     assert "PORTAL_TEST_DATABASE_URL" in backend
@@ -306,6 +331,17 @@ def test_ac_4_deployment_contract_pinned_in_source() -> None:
 
     docker = jobs["docker"]
     assert "docker build" in docker
+    # the build names the Dockerfile's own base on the same registry as
+    # the service image, so one workflow pulls from one place
+    build = re.search(r"--build-arg BASE_IMAGE=(\S+)", docker)
+    assert build, "the docker job's build names no base image"
+    base = build.group(1)
+    assert base.endswith("/library/python:3.12-slim"), base
+    assert len(base.split("/")) >= 3, f"{base} names no registry host"
+    registries = {image.split("/", 1)[0] for image in images}
+    registries.add(base.split("/", 1)[0])
+    assert len(registries) == 1, (
+        f"the workflow pulls from more than one registry: {sorted(registries)}")
     assert "/health" in docker
     assert "id -u" in docker
 
