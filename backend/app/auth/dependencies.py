@@ -217,8 +217,12 @@ def get_request_db(
             caller before this opens.
 
     Yields:
-        The bound session. Committed when the route completes;
-        rolled back and closed on any outcome else.
+        The bound session. Committed when the route function returns
+        and before the response is sent — :data:`RequestDB` declares
+        this dependency with ``scope="function"``, so the exit code
+        below runs ahead of the reply and a write is committed before
+        the client is told it exists. Rolled back and closed on any
+        outcome else.
     """
     session = bind_request_subject(RequestSessionLocal(), principal.user_id)
     try:
@@ -231,7 +235,7 @@ def get_request_db(
         session.close()
 
 
-RequestDB = Annotated[Session, Depends(get_request_db)]
+RequestDB = Annotated[Session, Depends(get_request_db, scope="function")]
 
 
 def require_org_member(

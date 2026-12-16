@@ -14,6 +14,11 @@ red run must show each test failing for its own reason, not the suite
 dying at collection. ``jwt``, ``cryptography`` and the test client are
 infrastructure, imported at module level.
 
+The two tests at the end are the commit-before-response hotfix under
+this order (2026-12-16): they call the application through the raw
+ASGI interface because no in-process client can observe the order of
+"committed" and "replied".
+
 How tokens reach the app: every HTTP case builds ``create_app()`` and
 overrides the ``get_jwt_verifier`` dependency with a ``JWTVerifier``
 whose JWKS fetch is an in-memory stub — the suite never opens a socket.
@@ -1704,3 +1709,196 @@ def test_ac_6(log_capture: object, tmp_path: Path) -> None:
                     f"a canary fragment reached a response body:"
                     f" {fragment[:24]}…"
                 )
+
+
+# --------------------------------------------------------------------------
+# The request session commits before the response (hotfix under WO-05)
+# --------------------------------------------------------------------------
+
+
+class _CommitRefused(RuntimeError):
+    """Raised by a test hook that refuses one commit on purpose."""
+
+    def __init__(self) -> None:
+        """Carry a static message, the way the codebase's errors do."""
+        super().__init__("commit refused by the test")
+
+
+def _post_clients_scope(token: str, body: bytes) -> dict[str, Any]:
+    """Return the ASGI scope of one client-creation request.
+
+    Args:
+        token: The bearer token the request carries.
+        body: The encoded JSON creation body.
+
+    Returns:
+        The scope a server would build for the call, with the headers
+        a browser sends: bearer authorization and a JSON body.
+    """
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/v1/admin/clients",
+        "raw_path": b"/api/v1/admin/clients",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"authorization", f"Bearer {token}".encode()),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+
+
+def test_create_client_commits_before_the_response_is_sent(
+    tmp_path: Path,
+) -> None:
+    """The write is committed before the reply confirming it leaves.
+
+    The suite's in-process client returns only once the whole request
+    has finished, commit included, so it can never observe this order;
+    the application is therefore called the way a server calls it,
+    through the ASGI interface, with a ``send`` that records the moment
+    the last body chunk goes out and an ``after_commit`` hook on the
+    request factory that records the moment the request session
+    commits. A request makes exactly one commit — the principal's
+    lookups read through the service factory and never commit — so the
+    two recordings decide the criterion outright.
+    """
+    import asyncio
+
+    from sqlalchemy import event, select
+    from sqlalchemy.orm import Session
+
+    from app.auth import dependencies
+    from app.core import database
+    from app.main import create_app
+    from app.models import Client
+
+    application = create_app()
+    application.dependency_overrides[
+        dependencies.get_jwt_verifier] = lambda: _verifier()
+
+    with _database_world(tmp_path) as world:
+        probe = f"commit-order-{uuid.uuid4().hex}"
+        body = json.dumps({"name": probe}).encode()
+        sent: list[dict[str, Any]] = []
+        events: list[str] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message: dict[str, Any]) -> None:
+            sent.append(message)
+            if message["type"] == "http.response.body":
+                events.append("response_body")
+
+        def commit_happened(session: Session) -> None:
+            events.append("commit")
+
+        event.listen(
+            database.RequestSessionLocal, "after_commit", commit_happened)
+        try:
+            asyncio.run(application(
+                _post_clients_scope(_token_for(_EC_KEY, world.owner_a), body),
+                receive, send))
+        finally:
+            event.remove(
+                database.RequestSessionLocal, "after_commit", commit_happened)
+
+        start = sent[0]
+        assert start["type"] == "http.response.start", sent
+        assert start["status"] == 201, sent
+        # the commit is finished before the last body chunk leaves the
+        # application: nobody can be told "created" ahead of the write,
+        # and no commit of the request session may follow the reply
+        last_body = len(events) - 1 - events[::-1].index("response_body")
+        assert events.index("commit") < last_body, (
+            f"the response body left before the commit: {events}"
+        )
+        assert "commit" not in events[last_body:], (
+            f"a commit followed the response body: {events}"
+        )
+        # and the row exists the moment the confirmation arrives
+        with database.SessionLocal() as session:
+            assert session.scalar(
+                select(Client).where(Client.name == probe)) is not None
+
+
+def test_create_client_failed_commit_is_never_confirmed(
+    tmp_path: Path,
+) -> None:
+    """A commit that fails is answered with the JSON error, never a 201.
+
+    A ``before_commit`` hook on the request factory refuses exactly the
+    commit that would persist the client. With the commit ordered
+    before the response, the refusal reaches the exception handlers
+    before anything has been sent: the client receives the
+    repository's one JSON error shape, the framework re-raises the
+    failure after sending it, and neither the client row nor its audit
+    event exists afterwards — the whole transaction went back.
+    """
+    import asyncio
+
+    from sqlalchemy import event, func, select
+    from sqlalchemy.orm import Session
+
+    from app.auth import dependencies
+    from app.core import database
+    from app.main import create_app
+    from app.models import AuditEvent, Client
+
+    application = create_app()
+    application.dependency_overrides[
+        dependencies.get_jwt_verifier] = lambda: _verifier()
+
+    with _database_world(tmp_path) as world:
+        probe = f"commit-refusal-{uuid.uuid4().hex}"
+        body = json.dumps({"name": probe}).encode()
+        sent: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message: dict[str, Any]) -> None:
+            sent.append(message)
+
+        def commit_fails(session: Session) -> None:
+            raise _CommitRefused()
+
+        event.listen(
+            database.RequestSessionLocal, "before_commit", commit_fails)
+        try:
+            with pytest.raises(_CommitRefused):
+                asyncio.run(application(
+                    _post_clients_scope(
+                        _token_for(_EC_KEY, world.owner_a), body),
+                    receive, send))
+        finally:
+            event.remove(
+                database.RequestSessionLocal, "before_commit", commit_fails)
+
+        start = sent[0]
+        assert start["type"] == "http.response.start", sent
+        assert start["status"] == 500, sent
+        payload = b"".join(
+            message.get("body", b"")
+            for message in sent
+            if message["type"] == "http.response.body"
+        )
+        error = json.loads(payload)
+        assert sorted(error) == ["error", "request_id"], error
+        assert error["error"]["code"] == "internal_error", error
+        # nothing of the write survived the refused commit
+        with database.SessionLocal() as session:
+            assert session.scalar(
+                select(Client).where(Client.name == probe)) is None
+            assert session.scalar(
+                select(func.count()).select_from(AuditEvent).where(
+                    AuditEvent.organisation_id == world.org_a)) == 0
