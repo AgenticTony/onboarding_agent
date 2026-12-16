@@ -123,7 +123,7 @@ A valid token with no membership is `403 not_a_member`. A suspended membership c
 
 Every tenant table carries a non-null `organisation_id`. Row-level security is enabled and forced on each one, and the policies are applied from one package by the migrations and by the test bootstrap.
 
-- **Request path.** Each request transaction sets role `authenticated` and the subject claim of the verified principal. Policies read the subject and the membership tables; with no subject they match nothing.
+- **Request path.** Each request transaction sets role `authenticated` and the subject claim of the verified principal. Policies read the subject and the membership tables; with no subject they match nothing. The request session is a dependency with `yield` that commits, so it is declared with `scope="function"` — the commit finishes before the reply that reports the write leaves the server.
 - **Service path.** Jobs and boot run as the table owner, where row-level security is not enforced, and scope every statement by organisation and project themselves. That is a discipline, not a guarantee: the isolation tests cover jobs explicitly.
 - **No Data API.** The browser never queries PostgREST. `anon` is granted nothing and the `public` schema is not exposed through the Data API (*owner step*, WO-30).
 - **Helper functions** used by policies live in a private schema that no API exposes.
