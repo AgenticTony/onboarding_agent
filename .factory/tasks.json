@@ -1688,7 +1688,8 @@
         "privacy",
         "rls",
         "migration",
-        "external_service"
+        "external_service",
+        "safety"
       ],
       "gates": {
         "spec_approval": true,
@@ -1701,7 +1702,9 @@
           "backend/app/api/v1/interview*.py",
           "backend/app/api/v1/session*.py",
           "backend/app/models/interview.py",
-          "backend/app/llm/prompts/**",
+          "backend/app/llm/**",
+          "backend/app/jobs/handlers/extract_turn.py",
+          "backend/app/discovery/extraction/**",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/app/main.py",
@@ -1725,7 +1728,7 @@
         },
         {
           "id": "AC-2",
-          "text": "A turn validates and stores the client's message, plans with the coverage engine, streams the reply as server-sent events (`token`, `message.end`, `error`, with heartbeats), stores the assistant message and queues the extraction job. The planner decides what to ask; the model only phrases it in the project's language.",
+          "text": "A turn validates and stores the client's message, plans with the coverage engine, streams the reply as server-sent events as the provider yields it (`token`, `message.end`, `error`, with heartbeats; never one burst after the whole reply), stores the assistant message and queues the extraction job. The planner decides what to ask; the model only phrases it in the project's language. The streamed call takes the one door every model call takes — seat, budget and ledger row — with no transaction open while the provider streams.",
           "check": {
             "type": "test",
             "ref": "backend/tests/test_wo14.py::test_ac_2"
@@ -1770,11 +1773,35 @@
             "type": "test",
             "ref": "backend/tests/test_wo14.py::test_ac_7"
           }
+        },
+        {
+          "id": "AC-8",
+          "text": "Once a client can correct the record, extraction stays correct: a `rejected` requirement is not listed in the extraction prompt, an update or a contradiction that names one is dropped and counted under its own category, and no evidence row and no finding link is written for it; the project's existing requirements reach the prompt in one fixed order on both databases, so the same records render the same prompt on every run; a cited message id returned in upper case, in braces or padded with spaces still names its message, as a requirement id already does.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo14.py::test_ac_8"
+          }
+        },
+        {
+          "id": "AC-9",
+          "text": "The turn loader (`load_turn` in `backend/app/interview/turns.py`) reads only the turn's own messages, of that organisation's project and that session, oldest first; a Postgres-only test runs a job for organisation A while organisation B holds a matching session and asserts nothing of B is read or written. The seam caps what can reach a prompt: `TurnInput` refuses more than a fixed number of messages and a message longer than a fixed maximum, both declared beside the model and the maximum never below the message cap of AC-6, so an oversized turn is a typed error the job parks dead, never a truncated prompt.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo14.py::test_ac_9"
+          }
+        },
+        {
+          "id": "AC-10",
+          "text": "Before any turn with real client data, one live call of each purpose a turn uses — the interview reply and the extraction — has been made from the running product and succeeded: the reply streamed and the extraction job completed. A refused request, a job parked dead or a malformed answer stops the interview from being used until it is understood.",
+          "check": {
+            "type": "manual"
+          }
         }
       ],
       "out_of_scope": [
         "The interview screen (WO-15) and voice (M2).",
-        "No extraction logic here: it is the queued job of WO-13.",
+        "No new extraction logic: the queued job is WO-13's, and this order changes it only as AC-8 and AC-9 say.",
+        "No revive path for a job parked dead: the admin endpoint of WO-29 (AC-5) is the only one.",
         "No recording of audio and no telephony."
       ],
       "budget": {
@@ -1784,7 +1811,38 @@
         "wall_clock_min": 150
       },
       "attempts": [],
-      "links": {}
+      "links": {},
+      "slices": [
+        {
+          "id": "S1",
+          "text": "Sessions, the streamed turn and its limits",
+          "status": "todo",
+          "acceptance_ids": [
+            "AC-1",
+            "AC-2",
+            "AC-6",
+            "AC-7",
+            "AC-9"
+          ]
+        },
+        {
+          "id": "S2",
+          "text": "Consent, completion, corrections and the extraction they make reachable",
+          "status": "todo",
+          "acceptance_ids": [
+            "AC-3",
+            "AC-4",
+            "AC-5",
+            "AC-8"
+          ]
+        }
+      ],
+      "owner_steps": [
+        {
+          "text": "From the running product, with a key held only in the local environment file, send one message in a real session and let its extraction job run: the reply must stream and the job must complete. Do it once S2 is merged and again before the first turn with real client data.",
+          "done": false
+        }
+      ]
     },
     {
       "id": "WO-15",

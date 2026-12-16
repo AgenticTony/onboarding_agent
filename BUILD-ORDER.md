@@ -40,7 +40,7 @@ Every document below owns exactly one question. If a fact belongs in two places 
 | M2 | Voice | WO-35 to WO-40 | The same interview by voice through LiveKit, with switching between voice and text. Released when WO-40's steps are ticked. |
 | M3 | Architecture recommendation and factory integration | WO-41 to WO-46 | An architecture document chosen from an approved catalogue, and submission of the approved package to the Software Factory. Released when WO-46's steps are ticked. |
 
-M1 is the release this build order exists for: 32 build and documentation orders (7 of them foundations) and one release gate. They split into 46 build sessions. At two to four hours a session, before rework, the owner steps and the release gate, that is roughly 115 to 185 hours; WO-34's pilot and security review then take weeks of calendar time rather than hours of work. Re-forecast on measured hours per session after the first five sessions. The voice and architecture milestones are re-planned at their entry orders (WO-35, WO-41).
+M1 is the release this build order exists for: 32 build and documentation orders (7 of them foundations) and one release gate. They split into 47 build sessions. At two to four hours a session, before rework, the owner steps and the release gate, that is roughly 115 to 185 hours; WO-34's pilot and security review then take weeks of calendar time rather than hours of work. Re-forecast on measured hours per session after the first five sessions. The voice and architecture milestones are re-planned at their entry orders (WO-35, WO-41).
 
 ## Queue
 
@@ -61,8 +61,8 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08, WO-09 | auth, privacy | M | not started |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
 | **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | merged (S1 2026-12-14, PR #14; S2 2026-12-15, PR #21) |
-| **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | in progress (S1 merged 2026-12-15, PR #28) |
-| **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service | M | not started |
+| **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | merged (S1 2026-12-15, PR #28; S2 2026-12-16, PR #33) |
+| **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service, safety | M | not started |
 | **WO-15** | [Client interview screen](#wo-15--client-interview-screen) | 2 | build | M1 | WO-10, WO-14 | — | M | not started |
 | **WO-16** | [Document uploads and quarantine storage](#wo-16--document-uploads-and-quarantine-storage) | 2 | build | M1 | WO-08, WO-13 | privacy, external_service, rls, migration, new_dependency | M | not started |
 | **WO-17** | [Malware scanning](#wo-17--malware-scanning) | 2 | build | M1 | WO-13, WO-16 | external_service, privacy, new_dependency, deploy | M | not started |
@@ -105,7 +105,7 @@ Foundations come first (WO-02 to WO-08) because every later screen and endpoint 
 
 Orders run at the same time when neither depends on the other. Each session works in its own worktree and branch, so two sessions never touch the same files. What can still collide is the merge into `main`: two orders that change the same dependency manifests never share a wave, and every session rebases onto `main` and re-runs everything before it hands back. The protocol, including what to do when a rebase brings a second migration head, is in `CLAUDE.md`.
 
-M1 is 46 build sessions. Run one after another they take 46 session-lengths; with two sessions at a time about 25; with three about 24. A third session therefore buys almost nothing: the rest is a chain, and the way to go faster is to split a long order, not to add sessions. The table is one valid schedule for three sessions, recomputed by the orchestrator as orders merge. Each row lists the orders that start at that point; the number in brackets is the order's build sessions.
+M1 is 47 build sessions. Run one after another they take 47 session-lengths; with two sessions at a time about 25; with three about 24. A third session therefore buys almost nothing: the rest is a chain, and the way to go faster is to split a long order, not to add sessions. The table is one valid schedule for three sessions, recomputed by the orchestrator as orders merge. Each row lists the orders that start at that point; the number in brackets is the order's build sessions.
 
 | Start | Orders beginning then |
 |---|---|
@@ -116,7 +116,7 @@ M1 is 46 build sessions. Run one after another they take 46 session-lengths; wit
 | 5 | WO-08 [1], WO-12 [2], WO-07 [1] |
 | 6 | WO-09 [1] |
 | 7 | WO-10 [1], WO-13 [2], WO-26 [1] |
-| 8 | WO-14 [1], WO-16 [2] |
+| 8 | WO-14 [2], WO-16 [2] |
 | 9 | WO-15 [1], WO-17 [1], WO-27 [3] |
 | 10 | WO-28 [1], WO-18 [3] |
 | 11 | WO-20 [1] |
@@ -559,6 +559,8 @@ How what the client says becomes requirement records without anything being inve
 - S1 — Queue table, leases, retries and the drainer (AC-1, AC-2)
 - S2 — Extraction handler, validation and status rules (AC-3, AC-4, AC-5, AC-6, AC-7)
 
+**Execution record — 2026-12-16.** Merged as two pull requests: S1 in PR #28 (`12f1550`, 2026-12-15) and S2 in PR #33 (`4e3b68e`, 2026-12-16; 143 tests passed and 25 were skipped on SQLite, 168 passed and none was skipped on Postgres, the image built and booted). The scope was widened by PR #34 (`6f23b7d`) to include `backend/app/llm/providers/anthropic_client.py`, which the structured extraction call needed. S2 went through five review rounds in all. Deviations from the order: a candidate whose quote does not verify is dropped and counted, not stored as `proposed`; a clarification the client could not answer is an open question with status `unresolved`, set from the model's `could_not_answer` flag; a contradiction that names fewer than two distinct requirements is dropped, never fatal to the answer; a finding is linked to its requirements through the table `finding_requirements`, which has its own policies; the schema sent to the provider is the SDK's `transform_schema` rendering, because the provider refuses constraint keywords, so a cap is a description on the wire while the pinned model still refuses an answer beyond one; the identities of a requirement, a clarification and an evidence row are derived from the session and the turn, so a re-run writes nothing new. Carried forward: to WO-14, as its AC-8 and AC-9 — a `rejected` requirement is listed in the prompt and accepted as an update target and as a party to a contradiction, the existing-requirements read has no `ORDER BY`, a cited message id is matched exactly, and the seam caps neither the number nor the length of a turn's messages — and the two docstrings that describe an evidence id's derivation leave out the session and the turn; to WO-29 (AC-5) — a job parked dead is revived only there, because offering its key again returns the same dead job; to WO-27 — a stored statement is rendered outside the untrusted-data markers, and a client can type the end marker; to WO-32 — one over-cap item refuses the whole answer, a one-letter quote verifies, and the prompt's requirements section grows with the project; for the next order touching the tests — the AC-7 source scan recognises only a bare `make_call` inside a `with` block, and the catalog comparison covers foreign-key names only. Not verified: no live model call has ever been made, so the provider's refusal of the raw schema is what its documentation says and not something observed; the turn loader is a double, so no real turn has ever been extracted.
+
 **Out of scope:**
 
 - Gap analysis, follow-up generation and complexity (WO-19).
@@ -567,29 +569,42 @@ How what the client says becomes requirement records without anything being inve
 
 ### WO-14 — Interview API
 
-**Kind:** build · **Milestone:** M1 · **Depends on:** WO-07, WO-13 · **Risk:** `privacy`, `rls`, `migration`, `external_service` · **Size:** M
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-07, WO-13 · **Risk:** `privacy`, `rls`, `migration`, `external_service`, `safety` · **Size:** M
 
-The conversation endpoint the client screens and, later, the voice agent share. A turn is a fixed sequence: store the client's words, let the planner choose the topic, stream the reply, store it, queue the extraction. All state is in the database, so leaving and coming back costs nothing.
+The conversation endpoint the client screens and, later, the voice agent share. A turn is a fixed sequence: store the client's words, let the planner choose the topic, stream the reply, store it, queue the extraction. All state is in the database, so leaving and coming back costs nothing. The order also closes what the review of WO-13 left open in the extraction it queues (AC-8, AC-9).
 
-**Read first (official documentation):** HTML (developer.mozilla.org): server-sent events and their format, streaming fetch with `ReadableStream` · Starlette (starlette.dev): `StreamingResponse` · FastAPI (fastapi.tiangolo.com): streaming responses, dependencies · Anthropic (platform.claude.com): streaming
+**Read first (official documentation):** HTML (developer.mozilla.org): server-sent events and their format, streaming fetch with `ReadableStream` · Starlette (starlette.dev): `StreamingResponse` · FastAPI (fastapi.tiangolo.com): streaming responses, dependencies · Anthropic (platform.claude.com): streaming · the Anthropic Python SDK (github.com and platform.claude.com): streaming messages
 
 **Acceptance criteria** (contract tests in `backend/tests/test_wo14.py` (`test_ac_1` …)):
 
 - AC-1 A project has at most one active session: `POST /api/v1/projects/{id}/sessions` resumes it or starts one, and `GET` returns status, framework version, coverage summary and a paginated transcript, so a reload or another device resumes exactly where the client left off.
-- AC-2 A turn validates and stores the client's message, plans with the coverage engine, streams the reply as server-sent events (`token`, `message.end`, `error`, with heartbeats), stores the assistant message and queues the extraction job. The planner decides what to ask; the model only phrases it in the project's language.
+- AC-2 A turn validates and stores the client's message, plans with the coverage engine, streams the reply as server-sent events as the provider yields it (`token`, `message.end`, `error`, with heartbeats; never one burst after the whole reply), stores the assistant message and queues the extraction job. The planner decides what to ask; the model only phrases it in the project's language. The streamed call takes the one door every model call takes — seat, budget and ledger row — with no transaction open while the provider streams.
 - AC-3 A first message requires a recorded consent for the current privacy notice version; without it the endpoint answers 403 `consent_required`. Consent is recorded once per user, project and notice version.
 - AC-4 Completion is gated by `can_complete`: `POST .../complete` answers 409 while essential slots are open or a contradiction is unresolved, unless the client ends the interview explicitly, in which case every open essential slot is recorded as `unresolved` and listed in the summary.
 - AC-5 `POST .../corrections` lets a client reject a `derived` or `proposed` requirement with a reason (status `rejected`, one audit event) and makes the planner re-target that slot; a client can never edit a statement directly.
 - AC-6 Limits are enforced: message length cap, at most N messages per session and a per-user rate limit on turns (429 with `Retry-After`). Only a project member may post, and only in their own session; organisation members read and never post as the client.
 - AC-7 If the client disconnects mid-stream the turn still completes and is persisted within the turn timeout; a provider failure mid-turn leaves no partial assistant message and emits an SSE `error` event with a retryable flag.
+- AC-8 Once a client can correct the record, extraction stays correct: a `rejected` requirement is not listed in the extraction prompt, an update or a contradiction that names one is dropped and counted under its own category, and no evidence row and no finding link is written for it; the project's existing requirements reach the prompt in one fixed order on both databases, so the same records render the same prompt on every run; a cited message id returned in upper case, in braces or padded with spaces still names its message, as a requirement id already does.
+- AC-9 The turn loader (`load_turn` in `backend/app/interview/turns.py`) reads only the turn's own messages, of that organisation's project and that session, oldest first; a Postgres-only test runs a job for organisation A while organisation B holds a matching session and asserts nothing of B is read or written. The seam caps what can reach a prompt: `TurnInput` refuses more than a fixed number of messages and a message longer than a fixed maximum, both declared beside the model and the maximum never below the message cap of AC-6, so an oversized turn is a typed error the job parks dead, never a truncated prompt.
+- AC-10 *(manual check)* Before any turn with real client data, one live call of each purpose a turn uses — the interview reply and the extraction — has been made from the running product and succeeded: the reply streamed and the extraction job completed. A refused request, a job parked dead or a malformed answer stops the interview from being used until it is understood.
 
-**Scope:** `backend/app/interview/**`, `backend/app/api/v1/interview*.py`, `backend/app/api/v1/session*.py`, `backend/app/models/interview.py`, `backend/app/llm/prompts/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/app/main.py`, `backend/tests/**`, `backend/app/models/__init__.py`, `backend/app/models/tenants.py`, `backend/app/core/config.py`, `backend/app/core/ratelimit.py`, `README.md`, `backend/.env.example`
+**Scope:** `backend/app/interview/**`, `backend/app/api/v1/interview*.py`, `backend/app/api/v1/session*.py`, `backend/app/models/interview.py`, `backend/app/llm/**`, `backend/app/jobs/handlers/extract_turn.py`, `backend/app/discovery/extraction/**`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/app/main.py`, `backend/tests/**`, `backend/app/models/__init__.py`, `backend/app/models/tenants.py`, `backend/app/core/config.py`, `backend/app/core/ratelimit.py`, `README.md`, `backend/.env.example`
+
+**Slices** (one session builds one):
+
+- S1 — Sessions, the streamed turn and its limits (AC-1, AC-2, AC-6, AC-7, AC-9)
+- S2 — Consent, completion, corrections and the extraction they make reachable (AC-3, AC-4, AC-5, AC-8)
 
 **Out of scope:**
 
 - The interview screen (WO-15) and voice (M2).
-- No extraction logic here: it is the queued job of WO-13.
+- No new extraction logic: the queued job is WO-13's, and this order changes it only as AC-8 and AC-9 say.
+- No revive path for a job parked dead: the admin endpoint of WO-29 (AC-5) is the only one.
 - No recording of audio and no telephony.
+
+Owner steps (not buildable by a session):
+
+1. *(a manual check above)* From the running product, with a key held only in the local environment file, send one message in a real session and let its extraction job run: the reply must stream and the job must complete. Do it once S2 is merged and again before the first turn with real client data.
 
 ### WO-15 — Client interview screen
 

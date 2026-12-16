@@ -80,6 +80,7 @@ paths:
       - "backend/app/discovery/statuses.py"
       - "backend/app/discovery/coverage.py"
       - "backend/app/discovery/validation/**"
+      - "backend/app/discovery/extraction/**"
       - "backend/app/discovery/findings/**"
       - "backend/app/discovery/complexity.py"
       - "backend/app/prd/lint*.py"

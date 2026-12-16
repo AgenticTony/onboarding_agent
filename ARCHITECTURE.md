@@ -143,7 +143,7 @@ One address holds one pending invitation per project. The pair key is the case-f
 | `discovery_sessions` | read and write | read and pause, own project |
 | `messages` | read | read; insert own messages |
 | `requirements`, `requirement_evidence`, `open_questions` | read and write | read; update only the confirmation columns |
-| `findings` | read and write | no access: clients meet findings as interview questions |
+| `findings`, `finding_requirements` | read and write | no access: clients meet findings as interview questions |
 | `documents` | read and write | read; insert own uploads |
 | `document_extractions`, `ai_calls`, `jobs` | read (`jobs`: none) | none |
 | `document_versions` | read and write | read a version that is in client review |
@@ -219,7 +219,7 @@ Everything a client says or uploads is data. The model receives it wrapped in ex
 
 ### Findings and complexity
 
-Finding types are the seven of PRD §4.3, and their ids follow its bullets in order: `missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `security_privacy_risk`, `unclear_boundary`. Missing essential slots come from the coverage engine; the six judgement types may be added by the model only with a verbatim quote and existing requirement ids. A project member has no access to the `findings` table at all. Each open finding becomes a follow-up question. The complexity level (1 to 4) is a label with reasons and cited requirement ids, stored as preliminary and never shown as a time or cost estimate.
+Finding types are the seven of PRD §4.3, and their ids follow its bullets in order: `missing_essential`, `contradiction`, `ambiguity`, `unrealistic_expectation`, `unclear_acceptance`, `security_privacy_risk`, `unclear_boundary`. Missing essential slots come from the coverage engine; the six judgement types may be added by the model only with a verbatim quote and existing requirement ids. A project member has no access to the `findings` table at all. The requirements a finding is about are linked to it through `finding_requirements`, one row per requirement (WO-13 S2: a reported contradiction opens one finding linked to each distinct requirement it names); the links are part of the finding, so a project member has no access to them either. Each open finding becomes a follow-up question. The complexity level (1 to 4) is a label with reasons and cited requirement ids, stored as preliminary and never shown as a time or cost estimate.
 
 ---
 
@@ -293,7 +293,7 @@ If Vercel's limits ever matter, the `apiFetch()` helper is the single place to s
 | Group | Tables |
 |---|---|
 | Organisations and access | `organisations`, `org_members`, `clients`, `projects`, `project_members`, `invitations` |
-| Discovery | `discovery_sessions`, `messages`, `requirements`, `requirement_evidence`, `findings`, `open_questions`, `consents` |
+| Discovery | `discovery_sessions`, `messages`, `requirements`, `requirement_evidence`, `findings`, `finding_requirements`, `open_questions`, `consents` |
 | Documents | `documents`, `document_extractions`, `document_versions` (PRD; architecture in M3) |
 | Review | `approvals`, `change_requests` |
 | Handover | `factory_handovers` |
