@@ -1567,6 +1567,7 @@
           "backend/app/discovery/validation/**",
           "backend/app/llm/prompts/**",
           "backend/app/llm/purposes.py",
+          "backend/app/llm/providers/anthropic_client.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
