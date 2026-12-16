@@ -1,11 +1,13 @@
 # Production image for the backend service.
 #
 # This file is a contract, pinned by backend/tests/test_wo02.py:
-#   - base image python:3.12-slim
+#   - base image python:3.12-slim, the default of BASE_IMAGE; CI passes the
+#     same image on a mirror of Docker Hub (see .github/workflows/ci.yml)
 #   - installs only the production lock (requirements.lock)
 #   - ends with a non-root USER
 #   - carries no development tool
-FROM python:3.12-slim
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
 
 # Never write byte-code inside the image, and never buffer the JSON logs.
 ENV PYTHONDONTWRITEBYTECODE=1 \
