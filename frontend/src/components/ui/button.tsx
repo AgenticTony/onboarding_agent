@@ -9,11 +9,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-accent text-ink-inverted hover:bg-accent/90",
+        default: "bg-accent text-ink-inverted hover:bg-accent-hover",
         secondary: "bg-surface-muted text-ink hover:bg-surface-muted/80",
         outline: "border border-line bg-surface-raised text-ink hover:bg-surface-muted/60",
         ghost: "text-ink hover:bg-surface-muted/70",
-        destructive: "bg-danger text-ink-inverted hover:bg-danger/90",
+        destructive: "bg-danger text-ink-inverted hover:bg-danger-hover",
         link: "text-accent underline-offset-4 hover:underline",
       },
       size: {

@@ -27,12 +27,14 @@
 
   /* Accent */
   --accent: oklch(0.546 0.245 262.881); /* primary action */
+  --accent-hover: oklch(0.516 0.245 262.881); /* primary action, pointer on: 5.77:1 with ink-inverted */
   --ring: oklch(0.546 0.245 262.881); /* focus ring */
 
   /* Status */
   --success: oklch(0.627 0.194 149.214);
   --warning: oklch(0.666 0.179 58.318);
   --danger: oklch(0.577 0.245 27.325);
+  --danger-hover: oklch(0.547 0.245 27.325); /* destructive action, pointer on: 4.98:1 with ink-inverted */
 }
 
 @theme inline {
@@ -44,10 +46,12 @@
   --color-ink-inverted: var(--ink-inverted);
   --color-line: var(--line);
   --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
 }
 
 @theme {
