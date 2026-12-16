@@ -34,7 +34,9 @@ deletes a consent. The rate-limit module (WO-07) owns
 runs before a principal exists, on the service path alone. The jobs
 module (WO-13) owns ``jobs``: fail-closed and nothing else — the queue
 runs on the service path alone, scoped by the job's own organisation
-and project.
+and project. The finding-link module (WO-13 S2) owns
+``finding_requirements``: the same member policies as findings — a
+project member holds nothing on it at all.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from app.core.rls import (
     ai_call_policies,
     consents_policies,
     discovery_policies,
+    finding_link_policies,
     foundation,
     invitation_policies,
     job_policies,
@@ -91,6 +94,7 @@ class PolicyModule(Protocol):
 RLS_MODULES: tuple[PolicyModule, ...] = (
     foundation, member_policies, discovery_policies, invitation_policies,
     consents_policies, ratelimit_policies, ai_call_policies, job_policies,
+    finding_link_policies,
 )
 
 

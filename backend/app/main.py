@@ -54,6 +54,7 @@ from app.api.v1 import invitations as v1_invitations
 from app.api.v1 import projects as v1_projects
 from app.core.config import check_environment, get_settings
 from app.core.logging import bind_request_id, configure_logging, get_request_id
+from app.jobs import handlers as job_handlers  # noqa: F401  registers the production job kinds (WO-13)
 
 logger = logging.getLogger(__name__)
 

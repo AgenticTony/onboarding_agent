@@ -548,7 +548,126 @@ def _scenario_structured_success() -> None:
     assert output_config["effort"] == pin.effort
     assert set(output_config["format"]) == {"type", "schema"}
     assert output_config["format"]["type"] == "json_schema"
-    assert output_config["format"]["schema"] == ComplexityAssessment.model_json_schema()
+    # the wire schema is the SDK's transformed rendering, not the raw
+    # model_json_schema(): the API's grammar supports no constraint
+    # keywords and refuses them with a 400 (WO-13 S2)
+    from anthropic import transform_schema
+
+    assert output_config["format"]["schema"] == transform_schema(
+        ComplexityAssessment)
+
+
+def test_structured_wire_schema_is_transformed() -> None:
+    """Every structured purpose sends a wire schema the API supports.
+
+    The API's grammar for structured outputs supports none of the
+    constraint keywords (``minLength``, ``maxLength``, ``minimum``,
+    ``maximum``, ``multipleOf``, ``maxItems``, and ``minItems`` beyond
+    0 or 1) and refuses a request carrying one with a 400 — so a raw
+    ``model_json_schema()``, whose pydantic caps are exactly those
+    keywords, would make every structured call fail. The client sends
+    the SDK's ``transform_schema`` rendering instead: the caps move
+    into each field's description and every object carries
+    ``additionalProperties: false``. The answer is still validated
+    against the full pinned model by the client itself.
+    """
+    from anthropic import transform_schema
+
+    from app.llm.purposes import PURPOSE_PINS, Purpose
+
+    structured_answers = {
+        Purpose.COMPLEXITY_ASSESSMENT:
+            '{"level": 2, "reasons": ["one reason"],'
+            ' "requirement_ids": ["r-1"]}',
+        Purpose.EXTRACTION:
+            '{"candidates": [], "updates": [],'
+            ' "contradictions": [], "clarifications": []}',
+    }
+    unsupported = {
+        "minLength", "maxLength", "minimum", "maximum", "multipleOf",
+        "maxItems",
+    }
+
+    def _objects(node: object) -> Iterator[dict[str, Any]]:
+        """Yield every JSON object in the schema, at any depth."""
+        if isinstance(node, dict):
+            if node.get("type") == "object" or "properties" in node:
+                yield node
+            for value in node.values():
+                yield from _objects(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from _objects(value)
+
+    def _offenders(node: object, path: str = "$") -> list[str]:
+        """Return every unsupported keyword the schema carries."""
+        found: list[str] = []
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in unsupported or (
+                        key == "minItems" and value not in (0, 1)):
+                    found.append(f"{path}.{key} = {value!r}")
+                else:
+                    found += _offenders(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                found += _offenders(value, f"{path}[{index}]")
+        return found
+
+    structured = [
+        purpose for purpose in Purpose
+        if PURPOSE_PINS[purpose].schema_model is not None
+    ]
+    all_offenders: dict[str, list[str]] = {}
+    all_objects: dict[str, list[dict[str, Any]]] = {}
+    wire_schemas: dict[str, dict[str, Any]] = {}
+    assert set(structured) == set(structured_answers), (
+        "a structured purpose gained no scripted answer: extend"
+        f" structured_answers for {set(structured) - set(structured_answers)}"
+    )
+    for purpose in structured:
+        requests: list[dict[str, Any]] = []
+        answer = structured_answers[purpose]
+
+        def handler(
+                request: httpx2.Request,
+                *, sink: list[dict[str, Any]] = requests,
+                reply: str = answer,
+        ) -> httpx2.Response:
+            """Record the request body and answer from the script."""
+            sink.append(json.loads(request.content))
+            return httpx2.Response(
+                200, request=request,
+                json=_recorded_message(text=reply))
+
+        client = _anthropic_client(handler)
+        result = client.complete(purpose, _RENDERED_INPUT)
+        assert result.parsed is not None, (
+            f"{purpose.value}: the scripted answer did not validate")
+
+        schema = requests[0]["output_config"]["format"]["schema"]
+        all_offenders[purpose.value] = _offenders(schema)
+        all_objects[purpose.value] = list(_objects(schema))
+        wire_schemas[purpose.value] = schema
+    # every structured purpose at once, so one red line names them all
+    carrying = {value: offenders for value, offenders
+                in all_offenders.items() if offenders}
+    assert not carrying, (
+        "constraint keywords the API refuses with a 400, per purpose: "
+        + "; ".join(f"{value}: {len(offenders)} of them, first"
+                    f" {offenders[:3]}" for value, offenders
+                    in carrying.items()))
+    for value, objects in all_objects.items():
+        assert objects, f"{value}: the wire schema has no objects"
+        for index, node in enumerate(objects):
+            assert node.get("additionalProperties") is False, (
+                f"{value}: object {index} does not refuse unknown"
+                " properties")
+    for value, schema in wire_schemas.items():
+        assert schema == transform_schema(
+            PURPOSE_PINS[Purpose(value)].schema_model), (
+            f"{value}: the wire schema is not the transformed rendering"
+            " of the pinned model")
 
 
 def _scenario_refusal(log_capture: CaptureHandler) -> None:
@@ -2511,7 +2630,12 @@ def test_ac_5(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
         def one_burst_call() -> None:
             try:
-                make_call(world.org_a, Purpose.EXTRACTION,
+                # PRD narrative: a batch purpose that stays plain text.
+                # WO-13 S2 pinned the extraction purpose's structured
+                # schema, so a text fixture template can no longer
+                # answer it; this call needs a batch seat and a plain
+                # answer, and prd_narrative is both by design.
+                make_call(world.org_a, Purpose.PRD_NARRATIVE,
                           _RENDERED_INPUT, prompt_version=_PROMPT_VERSION)
                 outcomes.append("ok")
             except LLMBudgetExhaustedError:

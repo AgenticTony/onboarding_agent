@@ -11,7 +11,7 @@ from __future__ import annotations
 from app.models.ai_calls import AICall
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
 from app.models.consents import Consent
-from app.models.findings import Finding
+from app.models.findings import Finding, FindingRequirement
 from app.models.invitations import Invitation
 from app.models.jobs import Job
 from app.models.ratelimit import RateLimitBucket
@@ -36,6 +36,7 @@ __all__ = [
     "Client",
     "Consent",
     "Finding",
+    "FindingRequirement",
     "Invitation",
     "Job",
     "OpenQuestion",
