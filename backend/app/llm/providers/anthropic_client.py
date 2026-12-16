@@ -27,9 +27,18 @@ Decisions, each read from the current documentation on 2026-12-14:
 * **Structured output** goes in the documented wire shape:
   ``output_config={"effort": ..., "format": {"type": "json_schema",
   "schema": ...}}``, with no ``name`` field in the format object. The
-  API receives a simplified schema, so the returned text is parsed and
-  validated here against the purpose's full pinned model; a failure is
-  the typed :class:`LLMMalformedOutputError`, never a partial value.
+  schema on the wire is the SDK's :func:`anthropic.transform_schema`
+  rendering of the pinned model: the API's grammar supports none of
+  the constraint keywords (``minLength``, ``maxLength``, ``minimum``,
+  ``maximum``, ``multipleOf``, ``maxItems``, ``minItems``), and a raw
+  ``model_json_schema()`` carrying them is refused with a 400. The
+  transform removes each one and states it in the field's
+  description, and adds ``additionalProperties: false`` to every
+  object — so the wire carries the shape and the caps' text, while
+  the returned text is still parsed and validated here against the
+  purpose's full pinned model, every constraint enforced: a failure
+  is the typed :class:`LLMMalformedOutputError`, never a partial
+  value.
 * **Refusal** arrives as HTTP 200 with ``stop_reason == "refusal"`` (and
   a ``stop_details`` object that is ``null`` for every other stop
   reason). The stop reason is read before any content: a refusal
@@ -75,6 +84,7 @@ from typing import TYPE_CHECKING, Any
 
 import anthropic
 import pydantic
+from anthropic import transform_schema
 
 from app.llm.client import (
     LLMConnectionError,
@@ -273,14 +283,16 @@ class AnthropicLLMClient:
             The ``messages.create`` keyword arguments: model, budget,
             one user message and the output config with its effort
             level and, for a structured purpose, the schema in the
-            documented shape. No ``thinking`` parameter — see the
-            module docstring — and no tools.
+            documented shape — the SDK's ``transform_schema`` rendering
+            of the pinned model, whose constraint keywords the API's
+            grammar would refuse with a 400. No ``thinking``
+            parameter — see the module docstring — and no tools.
         """
         output_config: dict[str, Any] = {"effort": pin.effort}
         if pin.schema_model is not None:
             output_config["format"] = {
                 "type": "json_schema",
-                "schema": pin.schema_model.model_json_schema(),
+                "schema": transform_schema(pin.schema_model),
             }
         return {
             "model": pin.model,
@@ -314,8 +326,10 @@ class AnthropicLLMClient:
     ) -> pydantic.BaseModel:
         """Parse and validate a structured purpose's output.
 
-        The API only guarantees its simplified schema, so the response
-        is validated here against the purpose's full pinned model.
+        The wire schema is the transformed rendering, whose
+        descriptions state the caps but enforce nothing, so the
+        response is validated here against the purpose's full pinned
+        model.
 
         Args:
             purpose: The purpose, named in the error.

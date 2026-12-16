@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     del argv  # no arguments: the worker's configuration is the settings
     from app.core.config import get_settings
     from app.core.logging import configure_logging
+    from app.jobs import handlers as job_handlers  # noqa: F401  registers the production job kinds (WO-13)
     from app.jobs.drainer import Drainer
 
     # Every process that loads settings is guarded — application,

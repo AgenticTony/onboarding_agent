@@ -1750,8 +1750,10 @@ def test_ac_6(tmp_path: Path) -> None:
     )
     # every constraint name fits PostgreSQL's 63-byte identifier limit:
     # the server truncates anything longer into a name that matches
-    # neither the metadata nor a later DROP CONSTRAINT
-    for name in DISCOVERY_TABLES:
+    # neither the metadata nor a later DROP CONSTRAINT. WO-13 S2's link
+    # table is checked with the same rule: its unique constraint's
+    # convention rendering is 65 characters.
+    for name in DISCOVERY_TABLES | {"finding_requirements"}:
         for constraint in Base.metadata.tables[name].constraints:
             assert len(constraint.name or "") <= 63, (
                 f"{constraint.name!r} on {name} exceeds PostgreSQL's"
@@ -1761,6 +1763,22 @@ def test_ac_6(tmp_path: Path) -> None:
         "fk_requirement_evidence_requirement_id_requirements"), (
         "the evidence-to-requirements key must carry its explicit short"
         " name: the naming convention's rendering is 67 characters"
+    )
+    from sqlalchemy import UniqueConstraint as _UniqueConstraint
+
+    link_table = Base.metadata.tables["finding_requirements"]
+    link_unique = [
+        constraint
+        for constraint in link_table.constraints
+        if isinstance(constraint, _UniqueConstraint)
+    ]
+    assert link_unique, "finding_requirements lacks its unique constraint"
+    assert link_unique[0].name == (
+        "uq_finding_requirements_finding_id_requirement_id"), (
+        "the link table's unique constraint must carry its explicit"
+        " short name: the naming convention's rendering is 65"
+        " characters, which PostgreSQL truncates into a name matching"
+        " neither the model nor a later DROP CONSTRAINT"
     )
 
     checks = {
@@ -2045,6 +2063,7 @@ def _seed_discovery_world() -> _DiscoveryWorld:
     from app.models import (
         Client,
         Finding,
+        FindingRequirement,
         OpenQuestion,
         Organisation,
         OrgMember,
@@ -2198,6 +2217,20 @@ def _seed_discovery_world() -> _DiscoveryWorld:
             id=world.finding_b1, organisation_id=world.org_b,
             project_id=world.project_b1, finding_type="ambiguity",
             severity="low", summary="Vague statement"))
+        # WO-13 S2's link rows: A's contradiction names two of A's own
+        # requirements, B's ambiguity names B's one
+        session.add(FindingRequirement(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            project_id=world.project_a1, finding_id=world.finding_a1,
+            requirement_id=world.requirement_a1_proposed))
+        session.add(FindingRequirement(
+            id=uuid.uuid4(), organisation_id=world.org_a,
+            project_id=world.project_a1, finding_id=world.finding_a1,
+            requirement_id=world.requirement_a1_derived))
+        session.add(FindingRequirement(
+            id=uuid.uuid4(), organisation_id=world.org_b,
+            project_id=world.project_b1, finding_id=world.finding_b1,
+            requirement_id=world.requirement_b1))
         session.commit()
     return world
 
@@ -2213,9 +2246,10 @@ def _purge_discovery_world(world: _DiscoveryWorld) -> None:
 
     with database.SessionLocal() as session:
         pair = {"a": world.org_a, "b": world.org_b}
-        for table in ("requirement_evidence", "requirements",
-                      "open_questions", "findings", "project_members",
-                      "projects", "clients", "org_members"):
+        for table in ("finding_requirements", "requirement_evidence",
+                      "requirements", "open_questions", "findings",
+                      "project_members", "projects", "clients",
+                      "org_members"):
             session.execute(text(
                 f"DELETE FROM public.{table}"
                 " WHERE organisation_id IN (:a, :b)"), pair)
@@ -2314,7 +2348,8 @@ def test_ac_6_postgres() -> None:
     An organisation writer reads and writes all four discovery tables of
     their organisation and sees nothing of the other one; a viewer reads
     and writes nothing; an active project member reads exactly their
-    project's requirements, evidence and open questions, never findings,
+    project's requirements, evidence and open questions, never findings
+    and never WO-13 S2's finding links,
     and updates only the confirmation columns — the ``BEFORE UPDATE``
     trigger refuses every other column, every other target status, the
     terminal ``rejected`` row, and a forged confirmer, while stamping
@@ -2326,7 +2361,12 @@ def test_ac_6_postgres() -> None:
     from alembic import command
     from app.core import database
     from app.core.rls import apply_rls, discovery_policies, member_policies
-    from app.models import Finding, OpenQuestion, Requirement
+    from app.models import (
+        Finding,
+        FindingRequirement,
+        OpenQuestion,
+        Requirement,
+    )
 
     url = the_bootstrap.TEST_DATABASE_URL
     database.configure_database(url)
@@ -2361,6 +2401,13 @@ def test_ac_6_postgres() -> None:
                     "SELECT count(*) FROM open_questions")).scalar_one() == 4
                 assert session.execute(text(
                     "SELECT count(*) FROM findings")).scalar_one() == 1
+                # WO-13 S2's link rows: the organisation's two, and
+                # nothing of the other organisation's one
+                assert {row.requirement_id for row in session.scalars(
+                    select(FindingRequirement)).all()} == {
+                    world.requirement_a1_proposed,
+                    world.requirement_a1_derived,
+                }
 
         # a writer writes inside the organisation and is refused outside
         session = database.bind_request_subject(
@@ -2383,6 +2430,14 @@ def test_ac_6_postgres() -> None:
                 {"i": world.requirement_a1_proposed})
             session.flush()
             session.rollback()
+            # the link table takes an organisation writer's insert too
+            session.add(FindingRequirement(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                project_id=world.project_a1,
+                finding_id=world.finding_a1,
+                requirement_id=world.requirement_a1_unresolved))
+            session.flush()
+            session.rollback()
         finally:
             session.close()
         _refused(world.analyst_a, lambda session: session.add(Requirement(
@@ -2392,6 +2447,12 @@ def test_ac_6_postgres() -> None:
             slot_id="core_functions", kind="functional_requirement",
             statement="stowaway", priority="must", status="proposed",
             source="manual")))
+        _refused(world.analyst_a, lambda session: session.add(
+            FindingRequirement(
+                id=uuid.uuid4(), organisation_id=world.org_b,
+                project_id=world.project_b1,
+                finding_id=world.finding_b1,
+                requirement_id=world.requirement_b1)))
 
         # --- the service path: unrestricted and unstamped --------------
         # Jobs (WO-13) write through SessionLocal as the login role,
@@ -2449,6 +2510,14 @@ def test_ac_6_postgres() -> None:
             world.viewer_a,
             "UPDATE requirements SET statement = 'v'"
             " WHERE organisation_id = :o", {"o": world.org_a})
+        # a viewer is a member but not a writer: the link table's
+        # insert policy admits the working roles only
+        _refused(world.viewer_a, lambda session: session.add(
+            FindingRequirement(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                project_id=world.project_a1,
+                finding_id=world.finding_a1,
+                requirement_id=world.requirement_a2)))
 
         # --- an active project member: their project, and the trigger --
         with database.open_request_session(world.client_user_a1) as session:
@@ -2470,8 +2539,11 @@ def test_ac_6_postgres() -> None:
             # never the sibling project, never the other organisation
             assert session.get(Requirement, world.requirement_a2) is None
             assert session.get(Requirement, world.requirement_b1) is None
-            # findings: zero rows for a client, by design
+            # findings: zero rows for a client, by design — and the
+            # links are part of a finding, so zero of those too
             assert session.scalars(select(Finding)).all() == []
+            assert session.scalars(
+                select(FindingRequirement)).all() == []
 
         # the client confirms: allowed, and stamped by the trigger
         with database.open_request_session(world.client_user_a1) as session:
@@ -2696,6 +2768,12 @@ def test_ac_6_postgres() -> None:
                 id=uuid.uuid4(), organisation_id=world.org_a,
                 project_id=world.project_a1, finding_type="ambiguity",
                 severity="low", summary="client forged")))
+        _refused(world.client_user_a1, lambda session: session.add(
+            FindingRequirement(
+                id=uuid.uuid4(), organisation_id=world.org_a,
+                project_id=world.project_a1,
+                finding_id=world.finding_a1,
+                requirement_id=world.requirement_a1_derived)))
         _refused(world.client_user_a1, lambda session: session.execute(
             text("INSERT INTO requirement_evidence"
                  " (id, organisation_id, project_id, requirement_id,"
@@ -2714,21 +2792,52 @@ def test_ac_6_postgres() -> None:
              {"p": world.project_a1}),
             ("UPDATE requirement_evidence SET quote = 'forged'"
              " WHERE project_id = :p", {"p": world.project_a1}),
+            ("DELETE FROM finding_requirements WHERE project_id = :p",
+             {"p": world.project_a1}),
+            ("UPDATE finding_requirements SET requirement_id = :r"
+             " WHERE project_id = :p",
+             {"p": world.project_a1, "r": world.requirement_a2}),
         ):
             _touches_no_rows(world.client_user_a1, statement, params)
         # and no truncate: the privilege is not granted at all
         _refused(world.client_user_a1, lambda session: session.execute(
             text("TRUNCATE public.requirements")))
+        _refused(world.client_user_a1, lambda session: session.execute(
+            text("TRUNCATE public.finding_requirements")))
 
         # --- suspended, anonymous, unknown: zero rows everywhere ------
         for no_one in (world.suspended_client_a1, None, uuid.uuid4()):
             with database.open_request_session(no_one) as session:
                 for table in ("requirements", "requirement_evidence",
-                              "open_questions", "findings"):
+                              "open_questions", "findings",
+                              "finding_requirements"):
                     assert session.execute(text(
                         f"SELECT count(*) FROM {table}")).scalar_one() == 0, (
                         f"{table} leaked rows to {no_one!r}"
                     )
+
+        # --- the link table's published grants, exactly ---------------
+        # authenticated holds the four DML statements and nothing else;
+        # anon holds nothing at all (WO-13 S2's finding_link module)
+        with database.SessionLocal() as session:
+            for role in ("anon", "authenticated"):
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE",
+                                  "TRUNCATE", "REFERENCES", "TRIGGER",
+                                  "MAINTAIN"):
+                    holds = session.execute(text(
+                        "SELECT has_table_privilege("
+                        ":role, :table, :privilege)"),
+                        {"role": role,
+                         "table": "public.finding_requirements",
+                         "privilege": privilege}).scalar_one()
+                    expected = (
+                        role == "authenticated"
+                        and privilege in
+                        ("SELECT", "INSERT", "UPDATE", "DELETE"))
+                    assert holds is expected, (
+                        f"{role} holds {privilege} on"
+                        " finding_requirements"
+                        f" (expected {expected})")
 
         # --- the composite keys hold on the service path too ----------
         service = database.SessionLocal()
@@ -2774,6 +2883,23 @@ def test_ac_6_postgres() -> None:
                 "evidence citing another organisation's requirement was"
                 " accepted"
             )
+            try:
+                service.execute(text(
+                    "INSERT INTO finding_requirements"
+                    " (id, organisation_id, project_id, finding_id,"
+                    "  requirement_id, created_at, updated_at)"
+                    " VALUES (:i, :oa, :pa, :fa, :rb, now(), now())"),
+                    {"i": uuid.uuid4(), "oa": world.org_a,
+                     "pa": world.project_a1, "fa": world.finding_a1,
+                     "rb": world.requirement_b1})
+                service.rollback()
+                nested_ok = False
+            except IE:
+                service.rollback()
+            assert nested_ok, (
+                "a finding link naming another organisation's"
+                " requirement was accepted"
+            )
         finally:
             service.rollback()
             service.close()
@@ -2785,7 +2911,7 @@ def test_ac_6_postgres() -> None:
         # neither the metadata nor a later DROP CONSTRAINT can address
         from app.models import Base as ModelsBase
 
-        for table in sorted(DISCOVERY_TABLES):
+        for table in sorted(DISCOVERY_TABLES | {"finding_requirements"}):
             metadata_names = {
                 constraint.name
                 for constraint in

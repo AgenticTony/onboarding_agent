@@ -28,12 +28,13 @@ structured purpose). The budgets below leave room for high-effort
 thinking above each purpose's expected reply size, and are provisional
 until WO-32 measures real ones.
 
-Schemas: in this slice no prompt exists, so a pin's schema is a name
-and a pydantic model, or both ``None``. Only the complexity assessment
-schema is pinned here, because ARCHITECTURE.md §5 already fixes its
-shape without needing a prompt. Later orders pin their purposes'
-schemas in this table when they write their prompts: extraction belongs
-to WO-13, gap analysis and document grounding to the orders that reach
+Schemas: a pin's schema is a name and a pydantic model, or both
+``None`` for a plain-text purpose. The complexity assessment schema is
+pinned here from ARCHITECTURE.md §5, and WO-13 S2 pins the extraction
+schema — :class:`~app.discovery.extraction.schema.ExtractionOutput` —
+beside its prompt template (``extraction_v1.md``). Later orders pin
+their purposes' schemas in this table when they write their prompts:
+gap analysis and document grounding belong to the orders that reach
 them; the plain-text purposes (interview reply, follow-up generation,
 PRD narrative, image description) carry no schema by design.
 """
@@ -47,6 +48,8 @@ from types import MappingProxyType
 from typing import Literal
 
 import pydantic
+
+from app.discovery.extraction.schema import ExtractionOutput
 
 #: The default model for every purpose (ADR-006, ARCHITECTURE.md §11).
 #: The whole model string, no date suffix.
@@ -146,9 +149,8 @@ _PURPOSE_PINS: dict[Purpose, PurposePin] = {
         effort="high",
         # a turn's candidates with quotes; the largest structured reply.
         max_tokens=8192,
-        # the extraction schema belongs to WO-13, with its prompt.
-        schema_name=None,
-        schema_model=None,
+        schema_name="extraction_v1",
+        schema_model=ExtractionOutput,
     ),
     Purpose.GAP_ANALYSIS: PurposePin(
         purpose=Purpose.GAP_ANALYSIS,
