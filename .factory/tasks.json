@@ -1704,6 +1704,7 @@
           "backend/app/models/interview.py",
           "backend/app/llm/**",
           "backend/app/jobs/handlers/extract_turn.py",
+          "backend/app/jobs/queue.py",
           "backend/app/discovery/extraction/**",
           "backend/app/core/rls/**",
           "backend/alembic/**",
