@@ -40,7 +40,7 @@ Every document below owns exactly one question. If a fact belongs in two places 
 | M2 | Voice | WO-35 to WO-40 | The same interview by voice through LiveKit, with switching between voice and text. Released when WO-40's steps are ticked. |
 | M3 | Architecture recommendation and factory integration | WO-41 to WO-46 | An architecture document chosen from an approved catalogue, and submission of the approved package to the Software Factory. Released when WO-46's steps are ticked. |
 
-M1 is the release this build order exists for: 32 build and documentation orders (7 of them foundations) and one release gate. They split into 47 build sessions. At two to four hours a session, before rework, the owner steps and the release gate, that is roughly 115 to 185 hours; WO-34's pilot and security review then take weeks of calendar time rather than hours of work. Re-forecast on measured hours per session after the first five sessions. The voice and architecture milestones are re-planned at their entry orders (WO-35, WO-41).
+M1 is the release this build order exists for: 32 build and documentation orders (7 of them foundations) and one release gate. They split into 48 build sessions. At two to four hours a session, before rework, the owner steps and the release gate, that is roughly 115 to 185 hours; WO-34's pilot and security review then take weeks of calendar time rather than hours of work. Re-forecast on measured hours per session after the first five sessions. The voice and architecture milestones are re-planned at their entry orders (WO-35, WO-41).
 
 ## Queue
 
@@ -105,7 +105,7 @@ Foundations come first (WO-02 to WO-08) because every later screen and endpoint 
 
 Orders run at the same time when neither depends on the other. Each session works in its own worktree and branch, so two sessions never touch the same files. What can still collide is the merge into `main`: two orders that change the same dependency manifests never share a wave, and every session rebases onto `main` and re-runs everything before it hands back. The protocol, including what to do when a rebase brings a second migration head, is in `CLAUDE.md`.
 
-M1 is 47 build sessions. Run one after another they take 47 session-lengths; with two sessions at a time about 25; with three about 24. A third session therefore buys almost nothing: the rest is a chain, and the way to go faster is to split a long order, not to add sessions. The table is one valid schedule for three sessions, recomputed by the orchestrator as orders merge. Each row lists the orders that start at that point; the number in brackets is the order's build sessions.
+M1 is 48 build sessions. Run one after another they take 48 session-lengths; with two sessions at a time about 25; with three about 24. A third session therefore buys almost nothing: the rest is a chain, and the way to go faster is to split a long order, not to add sessions. The table is one valid schedule for three sessions, recomputed by the orchestrator as orders merge. Each row lists the orders that start at that point; the number in brackets is the order's build sessions.
 
 | Start | Orders beginning then |
 |---|---|
@@ -115,7 +115,7 @@ M1 is 47 build sessions. Run one after another they take 47 session-lengths; wit
 | 4 | WO-06 [2] |
 | 5 | WO-08 [1], WO-12 [2], WO-07 [1] |
 | 6 | WO-09 [1] |
-| 7 | WO-10 [1], WO-13 [2], WO-26 [1] |
+| 7 | WO-10 [1], WO-13 [2], WO-26 S1 [1] |
 | 8 | WO-14 [2], WO-16 [2] |
 | 9 | WO-15 [1], WO-17 [1], WO-27 [3] |
 | 10 | WO-28 [1], WO-18 [3] |
@@ -125,7 +125,7 @@ M1 is 47 build sessions. Run one after another they take 47 session-lengths; wit
 | 14 | WO-22 [3], WO-32 [1] |
 | 15 | WO-23 [1], WO-24 [1] |
 | 16 | WO-25 [1] |
-| 17 | WO-31 [3], WO-33 [1] |
+| 17 | WO-26 S2 [1], WO-31 [3], WO-33 [1] |
 
 
 ---
@@ -942,7 +942,7 @@ The work that makes the features safe to show a client: the audit log, hardening
 
 **Kind:** build · **Milestone:** M1 · **Depends on:** WO-06 · **Risk:** `auth`, `privacy`, `safety`, `rls`, `migration` · **Size:** M
 
-Who did what to which project, kept where nobody can change it. Events have been written since WO-06; this order makes the table append-only at the database, pins the list of actions that must leave an event, and gives the organisation a way to read it.
+Who did what to which project, kept where nobody can change it. Events have been written since WO-06; this order makes the table append-only at the database, pins the list of actions that must leave an event, and gives the organisation a way to read it. The order has two slices. S1 can be built as soon as WO-06 is merged, and an order that depends on WO-26 needs S1 only. S2 proves the whole list through the API, so it waits for the orders that bring the listed actions: WO-14, WO-16, WO-17, WO-19, WO-21, WO-22, WO-25 and WO-28.
 
 **Read first (official documentation):** PostgreSQL (postgresql.org): triggers, privileges · OWASP (owasp.org): logging cheat sheet
 
@@ -954,7 +954,12 @@ Who did what to which project, kept where nobody can change it. Events have been
 - AC-4 Audit details hold identifiers and verdicts, never message text, requirement statements, document contents, tokens or email addresses (a test runs the actions with canary content and asserts none of it appears).
 - AC-5 `GET /api/v1/admin/audit` filters by project, actor, action and date range, pages the result and exports JSON and CSV; a project member gets 403.
 
-**Scope:** `backend/app/audit/**`, `backend/app/auth/**`, `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/interview/**`, `backend/app/documents/uploads.py`, `backend/app/documents/downloads.py`, `backend/app/documents/service.py`, `backend/app/discovery/**`, `backend/app/prd/**`, `backend/app/review/**`, `backend/app/approvals/**`, `backend/app/handover/**`, `backend/app/retention/**`, `backend/app/jobs/**`, `backend/app/api/v1/admin_audit*.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/main.py`
+**Scope:** `backend/app/audit/**`, `backend/app/auth/**`, `backend/app/organisations/**`, `backend/app/clients/**`, `backend/app/projects/**`, `backend/app/invitations/**`, `backend/app/interview/**`, `backend/app/documents/**`, `backend/app/discovery/**`, `backend/app/prd/**`, `backend/app/review/**`, `backend/app/approvals/**`, `backend/app/handover/**`, `backend/app/retention/**`, `backend/app/jobs/**`, `backend/app/api/v1/admin_audit*.py`, `backend/app/api/v1/invitations.py`, `backend/app/api/v1/admin_invitations.py`, `backend/app/api/v1/admin_projects.py`, `backend/app/api/v1/admin_clients.py`, `backend/app/cli.py`, `backend/app/models/tenants.py`, `backend/app/core/rls/**`, `backend/alembic/**`, `backend/tests/**`, `backend/app/main.py`, `backend/app/core/config.py`, `README.md`, `backend/.env.example`
+
+**Slices** (one session builds one):
+
+- S1 — An append-only table, the one record seam over every writer of today, detail hygiene and the organisation's read and export (AC-1, AC-2, AC-4, AC-5)
+- S2 — Every action of the pinned list leaves its event, proved through the API (AC-3)
 
 **Out of scope:**
 

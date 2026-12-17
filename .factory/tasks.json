@@ -3184,9 +3184,7 @@
           "backend/app/projects/**",
           "backend/app/invitations/**",
           "backend/app/interview/**",
-          "backend/app/documents/uploads.py",
-          "backend/app/documents/downloads.py",
-          "backend/app/documents/service.py",
+          "backend/app/documents/**",
           "backend/app/discovery/**",
           "backend/app/prd/**",
           "backend/app/review/**",
@@ -3195,10 +3193,19 @@
           "backend/app/retention/**",
           "backend/app/jobs/**",
           "backend/app/api/v1/admin_audit*.py",
+          "backend/app/api/v1/invitations.py",
+          "backend/app/api/v1/admin_invitations.py",
+          "backend/app/api/v1/admin_projects.py",
+          "backend/app/api/v1/admin_clients.py",
+          "backend/app/cli.py",
+          "backend/app/models/tenants.py",
           "backend/app/core/rls/**",
           "backend/alembic/**",
           "backend/tests/**",
-          "backend/app/main.py"
+          "backend/app/main.py",
+          "backend/app/core/config.py",
+          "README.md",
+          "backend/.env.example"
         ]
       },
       "acceptance": [
@@ -3255,7 +3262,28 @@
         "wall_clock_min": 150
       },
       "attempts": [],
-      "links": {}
+      "links": {},
+      "slices": [
+        {
+          "id": "S1",
+          "text": "An append-only table, the one record seam over every writer of today, detail hygiene and the organisation's read and export",
+          "status": "todo",
+          "acceptance_ids": [
+            "AC-1",
+            "AC-2",
+            "AC-4",
+            "AC-5"
+          ]
+        },
+        {
+          "id": "S2",
+          "text": "Every action of the pinned list leaves its event, proved through the API",
+          "status": "todo",
+          "acceptance_ids": [
+            "AC-3"
+          ]
+        }
+      ]
     },
     {
       "id": "WO-27",
