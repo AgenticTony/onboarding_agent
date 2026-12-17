@@ -1,10 +1,13 @@
 """The ``LLMClient`` protocol, the call result and the typed errors.
 
-One call is one request. The protocol's single method takes a purpose
+One call is one request. The protocol's two methods take a purpose
 from the closed registry, the rendered prompt text, and nothing else —
-no tools, no agent loop, no per-call knobs (WO-12's order forbids both).
-The provider is chosen by the registry behind ``PORTAL_LLM_PROVIDER``,
-so the engine never names a vendor.
+no tools, no agent loop, no per-call knobs (WO-12's order forbids
+both). :meth:`LLMClient.complete` returns the buffered outcome;
+:meth:`LLMClient.stream` (WO-14) yields the reply's text as the
+provider produces it, under the same pins. The provider is chosen by
+the registry behind ``PORTAL_LLM_PROVIDER``, so the engine never
+names a vendor.
 
 The result carries what the caller asked for and the facts a ledger
 needs: the parsed output for a structured purpose or the reply text for
@@ -24,6 +27,7 @@ see.
 
 from __future__ import annotations
 
+import collections.abc
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -198,6 +202,21 @@ class LLMGateTimeoutError(LLMError):
     """
 
 
+class LLMTurnTimeoutError(LLMError):
+    """A streamed call outlived the turn's deadline (WO-14).
+
+    The interview turn runs under a wall-clock deadline the application
+    owns, because the SDK's own timeout arithmetic (the provider
+    timeout retried twice) can exceed the bridge's ceiling for the
+    streamed response. The streamed door checks the deadline before
+    the request and between the provider's events; a provider that
+    streams nothing at all stays the SDK's own read timeout's to end.
+    Whatever tokens had arrived are discarded — an incomplete reply is
+    never a success — and the spend the response reported is recorded
+    first, so the deadline costs nothing unaccounted.
+    """
+
+
 #: The stop reasons that completed the turn, so content may be read —
 #: the public mirror of the provider client's private set. Every other
 #: stop reason (a refusal, ``max_tokens``, ``pause_turn``, and anything
@@ -291,5 +310,42 @@ class LLMClient(Protocol):
                 call.
             LLMMalformedOutputError: Structured output did not parse
                 against the purpose's schema.
+        """
+        ...
+
+    def stream(
+            self, purpose: Purpose, rendered_input: str, *,
+            on_text: collections.abc.Callable[[str], None],
+    ) -> LLMResult:
+        """Make one streamed model call for *purpose*.
+
+        The same contract as :meth:`complete` — the purpose's pin
+        decides everything, the prompt travels as the single user
+        message — except the reply's text is yielded piece by piece
+        through *on_text* **as the provider produces it** (WO-14
+        AC-2: never one burst after the whole reply), and the returned
+        result carries the whole reply. Used by the streamed door
+        (:func:`app.llm.streaming.stream_call`) for the purposes a
+        client sits waiting on.
+
+        Args:
+            purpose: The purpose from the closed registry; its pin
+                names the model, effort, output schema and token
+                budget.
+            rendered_input: The fully rendered prompt text.
+            on_text: Called with each piece of the reply text as it
+                arrives, from the calling thread. May be called zero
+                times (a refusal yields no content), but a completed
+                reply arrives in pieces, not as one.
+
+        Returns:
+            The call's outcome, with the whole reply in ``text`` for a
+            plain purpose — the same fields :meth:`complete` returns.
+
+        Raises:
+            The same typed errors as :meth:`complete`, raised after the
+            stream ended or failed; a mid-stream provider error is an
+            :class:`LLMProviderError` or :class:`LLMConnectionError`
+            like its buffered counterpart.
         """
         ...

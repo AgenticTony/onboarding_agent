@@ -36,7 +36,12 @@ module (WO-13) owns ``jobs``: fail-closed and nothing else — the queue
 runs on the service path alone, scoped by the job's own organisation
 and project. The finding-link module (WO-13 S2) owns
 ``finding_requirements``: the same member policies as findings — a
-project member holds nothing on it at all.
+project member holds nothing on it at all. The interview module
+(WO-14) owns ``discovery_sessions`` and ``messages``: an organisation
+member reads and writes sessions and reads messages, a project member
+reads their own project's session and messages, pauses the session
+through the column-freezing trigger, and inserts their own client
+message alone.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ from app.core.rls import (
     discovery_policies,
     finding_link_policies,
     foundation,
+    interview_policies,
     invitation_policies,
     job_policies,
     member_policies,
@@ -94,7 +100,7 @@ class PolicyModule(Protocol):
 RLS_MODULES: tuple[PolicyModule, ...] = (
     foundation, member_policies, discovery_policies, invitation_policies,
     consents_policies, ratelimit_policies, ai_call_policies, job_policies,
-    finding_link_policies,
+    finding_link_policies, interview_policies,
 )
 
 

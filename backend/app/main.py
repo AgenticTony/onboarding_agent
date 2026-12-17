@@ -52,6 +52,7 @@ from app.api.v1 import auth as v1_auth
 from app.api.v1 import consents as v1_consents
 from app.api.v1 import invitations as v1_invitations
 from app.api.v1 import projects as v1_projects
+from app.api.v1 import sessions as v1_sessions
 from app.core.config import check_environment, get_settings
 from app.core.logging import bind_request_id, configure_logging, get_request_id
 from app.jobs import handlers as job_handlers  # noqa: F401  registers the production job kinds (WO-13)
@@ -415,6 +416,7 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(v1_auth.router)
     application.include_router(v1_projects.router)
+    application.include_router(v1_sessions.router)
     application.include_router(v1_admin_clients.router)
     application.include_router(v1_admin_projects.router)
     application.include_router(v1_admin_invitations.router)

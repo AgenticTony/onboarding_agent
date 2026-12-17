@@ -12,6 +12,7 @@ from app.models.ai_calls import AICall
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
 from app.models.consents import Consent
 from app.models.findings import Finding, FindingRequirement
+from app.models.interview import DiscoverySession, Message
 from app.models.invitations import Invitation
 from app.models.jobs import Job
 from app.models.ratelimit import RateLimitBucket
@@ -35,10 +36,12 @@ __all__ = [
     "Base",
     "Client",
     "Consent",
+    "DiscoverySession",
     "Finding",
     "FindingRequirement",
     "Invitation",
     "Job",
+    "Message",
     "OpenQuestion",
     "OrgMember",
     "Organisation",
