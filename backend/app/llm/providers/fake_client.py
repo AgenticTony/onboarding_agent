@@ -21,6 +21,7 @@ because of it would be a defect in the rig, not a script's behaviour.
 
 from __future__ import annotations
 
+import collections.abc
 from collections.abc import Mapping
 
 from app.llm.client import LLMResult
@@ -102,3 +103,35 @@ class FakeLLMClient:
             raise UnscriptedPurposeError(
                 f"script for {outcome.purpose!r} cannot answer {purpose!r}")
         return outcome
+
+    def stream(
+            self, purpose: Purpose, rendered_input: str, *,
+            on_text: collections.abc.Callable[[str], None],
+    ) -> LLMResult:
+        """Answer from the script, streaming the scripted text.
+
+        The scripted result's text is handed over in three pieces —
+        enough for a caller's per-token handling to run, without
+        inventing timing the script never asked for. Everything else
+        is :meth:`complete`'s behaviour verbatim: the script decides,
+        an unscripted purpose refuses, and nothing is invented.
+
+        Args:
+            purpose: The purpose the call names, or its snake_case id.
+            rendered_input: The rendered prompt text; ignored.
+            on_text: Called with each piece of the scripted reply; a
+                scripted failure yields nothing.
+
+        Returns:
+            The scripted result, whole.
+
+        Raises:
+            The same errors :meth:`complete` raises, raised before any
+            piece is handed over.
+        """
+        result = self.complete(purpose, rendered_input)
+        text = result.text or ""
+        third = max(1, len(text) // 3)
+        for start in range(0, len(text), third):
+            on_text(text[start:start + third])
+        return result

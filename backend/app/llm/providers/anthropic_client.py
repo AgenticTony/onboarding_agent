@@ -77,6 +77,7 @@ for.
 
 from __future__ import annotations
 
+import collections.abc
 import json
 import logging
 import time
@@ -270,8 +271,111 @@ class AnthropicLLMClient:
             inference_geo=usage.inference_geo,
         )
 
+    def stream(
+            self, purpose: Purpose, rendered_input: str, *,
+            on_text: collections.abc.Callable[[str], None],
+    ) -> LLMResult:
+        """Make one streamed request for *purpose* (WO-14).
+
+        The same request :meth:`complete` builds — the pin decides
+        everything — consumed through the SDK's streaming helper: the
+        reply's text is yielded piece by piece through *on_text* as
+        the provider produces it, and the final message (its usage,
+        stop reason and model) is read after the stream ends. Errors
+        are typed exactly as the buffered call's are; an error event
+        the provider sends mid-stream surfaces as
+        :class:`anthropic.APIStatusError` from the iterator and is
+        mapped like any other HTTP error. No retry of our own: a
+        stream that already yielded cannot be replayed.
+
+        Args:
+            purpose: The purpose from the closed registry, or its
+                snake_case id.
+            rendered_input: The fully rendered prompt text.
+            on_text: Called with each text piece as it arrives.
+
+        Returns:
+            The call's outcome, with the whole reply in ``text``.
+
+        Raises:
+            The same typed errors as :meth:`complete`.
+        """
+        purpose = _coerce(purpose)
+        pin = pin_for(purpose)
+        request = self._request_for(pin, rendered_input)
+        started = time.monotonic()
+        try:
+            with self._sdk.messages.stream(**request) as stream:
+                for piece in stream.text_stream:
+                    on_text(piece)
+                response = stream.get_final_message()
+        except anthropic.EnforcedSpendLimitReachedError as error:
+            failure = LLMSpendLimitError(
+                "the provider refused the streamed call: the workspace"
+                " spend limit is reached and will keep refusing until"
+                " it lifts",
+                status_code=self._status_of(error),
+                error_class=type(error).__name__,
+            )
+            self._log_failure(
+                purpose, pin.model, failure,
+                (time.monotonic() - started) * 1000.0)
+            raise failure from None
+        except anthropic.APIConnectionError as error:
+            failure = LLMConnectionError(
+                f"the provider could not be reached: {type(error).__name__}",
+                error_class=type(error).__name__,
+            )
+            self._log_failure(
+                purpose, pin.model, failure,
+                (time.monotonic() - started) * 1000.0)
+            raise failure from None
+        except anthropic.APIError as error:
+            failure = LLMProviderError(
+                "the provider refused the streamed call",
+                status_code=self._status_of(error),
+                error_class=type(error).__name__,
+            )
+            self._log_failure(
+                purpose, pin.model, failure,
+                (time.monotonic() - started) * 1000.0)
+            raise failure from None
+        latency_ms = (time.monotonic() - started) * 1000.0
+        usage = response.usage
+        stop_reason = response.stop_reason
+
+        # the stop reason is read before any content, exactly as the
+        # buffered call reads it: no incomplete turn yields content
+        if not completed_stop_reason(stop_reason):
+            self._log_success(
+                purpose, response.model, stop_reason, latency_ms,
+                (usage.input_tokens, usage.output_tokens))
+            return LLMResult(
+                purpose=purpose,
+                model=response.model,
+                stop_reason=stop_reason,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                latency_ms=latency_ms,
+                inference_geo=usage.inference_geo,
+            )
+        text = self._text_of(response)
+        self._log_success(
+            purpose, response.model, stop_reason, latency_ms,
+            (usage.input_tokens, usage.output_tokens))
+        return LLMResult(
+            purpose=purpose,
+            model=response.model,
+            stop_reason=stop_reason,
+            text=text,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            latency_ms=latency_ms,
+            inference_geo=usage.inference_geo,
+        )
+
     def _request_for(
-        self, pin: PurposePin, rendered_input: str,
+            self, pin: PurposePin, rendered_input: str,
     ) -> dict[str, Any]:
         """Build the one request the pin and the input fully decide.
 

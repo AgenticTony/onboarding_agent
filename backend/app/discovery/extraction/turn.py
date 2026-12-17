@@ -32,6 +32,19 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: The seam's cap on one turn's message count (WO-14 AC-9): a turn is
+#: one client message and one assistant reply, and the cap sits far
+#: above what any honest turn holds, so a loader bug that hands a
+#: whole session through the seam is a typed refusal — never a prompt
+#: that grew without bound.
+TURN_MAX_MESSAGES: int = 8
+
+#: The seam's cap on one message's length, in code points (WO-14
+#: AC-9). It is never below the interview API's own message cap, so a
+#: message the API accepted always passes the seam; only a corrupted
+#: or hand-written transcript can meet it.
+TURN_MESSAGE_MAX_LENGTH: int = 20000
+
 
 class TurnMessage(BaseModel):
     """One message of the turn, as the loader read it.
@@ -48,7 +61,7 @@ class TurnMessage(BaseModel):
 
     id: str = Field(min_length=1, max_length=64)
     role: Literal["client", "assistant"]
-    text: str = Field(min_length=1, max_length=20000)
+    text: str = Field(min_length=1, max_length=TURN_MESSAGE_MAX_LENGTH)
 
 
 class TurnInput(BaseModel):
@@ -59,11 +72,13 @@ class TurnInput(BaseModel):
             canonical id string.
         framework_version: The framework release the session's slot
             vocabulary comes from; a slot id is valid only inside it.
-        messages: The turn's messages, oldest first.
+        messages: The turn's messages, oldest first — never more than
+            :data:`TURN_MAX_MESSAGES`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     session_id: str = Field(min_length=1, max_length=64)
     framework_version: str = Field(min_length=1, max_length=16)
-    messages: tuple[TurnMessage, ...] = Field(min_length=1)
+    messages: tuple[TurnMessage, ...] = Field(
+        min_length=1, max_length=TURN_MAX_MESSAGES)

@@ -59,6 +59,12 @@ inside the API process, started and stopped by the application's
 lifespan). The foreground worker command shares the loop and reads no
 setting of its own.
 
+The settings WO-14 adds: the interview's message length cap, session
+message count, per-user turn rate limits, the turn's wall-clock
+deadline (bounded under the bridge's 300-second ceiling, because the
+SDK's own timeout arithmetic can exceed it), the transcript window the
+reply prompt carries, and the SSE heartbeat interval.
+
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
 The database URL is required there since WO-04 S2 shipped the session
@@ -299,6 +305,51 @@ class Settings(BaseSettings):
     # shutdown. The third way to run a drainer — python -m app.worker,
     # in the foreground as its own process — reads no setting at all.
     jobs_drainer: Literal["off", "thread"] = "off"
+
+    # The interview settings (WO-14). The message length cap counts
+    # code points — Python's len() on the decoded text: one emoji is
+    # one, a combining mark is one of its own — never bytes or UTF-16
+    # units, and it may never exceed the extraction seam's own message
+    # maximum (TURN_MESSAGE_MAX_LENGTH), so a message the API accepted
+    # always passes the seam; the ceiling here repeats that number so
+    # a wrong value stops settings load, not a job.
+    interview_message_max_length: int = Field(default=8000, ge=1, le=20000)
+    # At most this many messages per session; the turn that would push
+    # the session past it is refused, and because one turn stores two
+    # messages the check reserves room for the reply. The minimum of 2
+    # is exactly one turn; the ceiling is the same as the seam's
+    # per-message maximum is long — a session cap below its own
+    # message cap would be a contradiction in terms.
+    interview_max_messages_per_session: int = Field(default=200, ge=2)
+    # The per-user turn budget: at most N turns in any window of W
+    # seconds, through the same sliding-window limiter as the
+    # invitation budgets, answering 429 with the exact Retry-After.
+    interview_turn_rate_limit: int = Field(default=30, ge=1)
+    interview_turn_rate_window_seconds: float = Field(
+        default=60.0, gt=0, le=3600.0)
+    # The turn's wall-clock deadline. The arithmetic that fixes it:
+    # the bridge's streamed-response ceiling is 300 s (ADR-010); the
+    # SDK's provider timeout is 120 s and it retries twice, so its own
+    # worst case before a first byte is 360 s — over the ceiling,
+    # which is exactly why the application owns a tighter deadline.
+    # 240 s is twice the provider's single read timeout, so a
+    # healthy-but-slow reply still completes, and it leaves a minute
+    # under the ceiling for the heartbeats, the trailing writes and
+    # the final events. The ceiling of 290 keeps any configured value
+    # inside the bridge's budget with the same margin to move in.
+    interview_turn_timeout_seconds: float = Field(
+        default=240.0, gt=0, le=290.0)
+    # How much of the transcript the reply prompt carries: the most
+    # recent N messages, so a long interview cannot grow the prompt
+    # without limit. The extraction reads each turn's own messages
+    # directly and is not bounded by this.
+    interview_transcript_window_messages: int = Field(default=20, ge=2)
+    # The SSE heartbeat interval: while the provider yields nothing,
+    # the stream sends a comment this many seconds apart, so no proxy
+    # or client times a slow reply out. The floor of 0.05 s exists for
+    # the tests; anything below a second in production is noise.
+    interview_heartbeat_seconds: float = Field(
+        default=5.0, ge=0.05, le=30.0)
 
     # Names of settings that must not be None when PORTAL_ENV=production.
     # WO-04 S2 adds database_url; later orders add names here.

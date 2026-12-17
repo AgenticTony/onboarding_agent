@@ -3,7 +3,9 @@
 Two budgets guard the invitation routes: one per source address and
 one per presented token, each ``N`` attempts in any window of ``W``
 seconds, with the window's whole state in the ``rate_limit_buckets``
-table so both dialects and every worker share one truth.
+table so both dialects and every worker share one truth. WO-14 adds a
+third through the same machinery: one budget per user for interview
+turns, keyed by the user's id under a scope prefix.
 
 **Sliding means sliding.** The limit is ``N`` attempts in *any*
 window of ``W`` seconds, not per aligned minute: each key's row holds
@@ -72,13 +74,14 @@ import json
 import logging
 import math
 import time
+import uuid
 
 from fastapi import Request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.database import SessionLocal, get_engine
 from app.invitations.tokens import hash_invitation_token
 
@@ -369,9 +372,52 @@ def enforce_invitation_rate_limits(
     return RateLimitDecision(allowed=True, retry_after=0)
 
 
-def _prune_stale(
-    now: float, address_window_seconds: float, token_window_seconds: float,
-) -> None:
+def enforce_turn_rate_limits(
+        *, user_id: uuid.UUID, settings: Settings,
+) -> RateLimitDecision:
+    """Count one interview turn attempt against the user's budget.
+
+    One budget, per user: ``N`` turns in any window of ``W`` seconds,
+    through the same one-statement upsert and the same exact
+    ``Retry-After`` as the invitation budgets. The key is the user's
+    id under a scope prefix — a plain string in the existing table, so
+    no schema change and no new row shape. Attempts are counted, not
+    successes: a turn the provider failed consumed its allowance all
+    the same, which is the honest accounting for a budget that exists
+    to bound what one user can make the server do.
+
+    Args:
+        user_id: The verified principal posting the turn.
+        settings: The process settings, carrying the turn limits.
+
+    Returns:
+        The decision: allowed, or refused with the exact seconds to
+        wait.
+
+    Raises:
+        RateLimiterUnavailable: When the limiter's table cannot be
+            reached or written — fail closed and loud.
+    """
+    now = epoch_now()
+    key = f"interview:turn:user:{user_id}"
+    limit = settings.interview_turn_rate_limit
+    window = settings.interview_turn_rate_window_seconds
+    try:
+        with SessionLocal() as session:
+            events = _consume(
+                session, key=key, limit=limit, window=window, now=now)
+            decision = _decide(events, limit, window, now)
+            session.commit()
+    except SQLAlchemyError as error:
+        logger.warning(
+            "rate limiter unavailable: %s", type(error).__name__)
+        raise RateLimiterUnavailable(
+            "the rate limiter's state could not be written") from error
+    _prune_stale(now)
+    return decision
+
+
+def _prune_stale(now: float, *windows: float) -> None:
     """Delete rows no key has touched for longer than every window.
 
     Its own short transaction, after the one that counted the
@@ -388,14 +434,18 @@ def _prune_stale(
     the failure is logged at INFO with the exception class alone and
     the next request prunes again.
 
+    The retention covers every window any budget in this process is
+    configured with — the settings' whole set, plus any the caller
+    names — so a short-window budget's prune can never delete a row a
+    longer window still counts (WO-14 added the turn window to the
+    set).
+
     Args:
         now: The attempt's epoch, from the limiter's clock.
-        address_window_seconds: The address budget's window.
-        token_window_seconds: The token budget's window.
+        *windows: Further windows the caller wants covered beyond the
+            settings' own.
     """
-    retention = max(
-        address_window_seconds, token_window_seconds,
-    ) + _PRUNE_GRACE_SECONDS
+    retention = max((*_configured_windows(), *windows)) + _PRUNE_GRACE_SECONDS
     statement = text(
         _PRUNE_SKIP_LOCKED_SQL
         if get_engine().dialect.name == "postgresql"
@@ -408,6 +458,33 @@ def _prune_stale(
     except SQLAlchemyError as error:
         logger.info(
             "rate limiter prune skipped: %s", type(error).__name__)
+
+
+def _configured_windows() -> tuple[float, ...]:
+    """Return every window the process's limiter budgets are configured with.
+
+    Reads:
+        The settings' invitation and turn budget windows — the whole
+        set a prune must cover so no budget's rows are deleted while
+        its window still counts them.
+
+    Returns:
+        The windows in seconds. An unreadable setting set collapses to
+        the caller's own windows, which is the harmless direction for
+        a prune that can only ever run too late.
+    """
+    try:
+        settings = get_settings()
+        return (
+            settings.rate_limit_address_window_seconds,
+            settings.rate_limit_token_window_seconds,
+            settings.interview_turn_rate_window_seconds,
+        )
+    except Exception as error:
+        logger.info(
+            "rate limiter prune read no settings: %s",
+            type(error).__name__)
+        return ()
 
 
 def _consume(
