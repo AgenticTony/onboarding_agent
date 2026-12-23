@@ -22,6 +22,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const result = await handleAuthCallback(adapter, {
     code: url.searchParams.get("code"),
     next: url.searchParams.get("next"),
+    flow: url.searchParams.get("flow"),
   });
   const response = NextResponse.redirect(resolveCallbackRedirect(result.redirectTo, url.origin), { status: 303 });
   applyPendingHeaders(response, pendingHeaders);

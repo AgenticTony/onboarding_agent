@@ -2,7 +2,7 @@
 //
 // Contract:
 //   - no session: the admin shell redirects to /login, the client shell to
-//     the one constant WO-10 will change
+//     the invitation entry /invite (WO-10 changed the one constant)
 //   - a session the API answers 403 for: the no-access state, not a
 //     redirect, not the unreachable state
 //   - the API unreachable or answering 503: the cannot-reach state, never
@@ -64,8 +64,12 @@ test("no session: the admin shell redirects to /login and the client shell to th
     const admin = await gateShell(store.adapter, { audience: "org_member", signInPath: "/login", fetch: memberBackend() });
     assert.deepEqual(admin, { kind: "redirect", to: "/login" });
     const client = await gateShell(store.adapter, { audience: "project_member", signInPath: CLIENT_SIGN_IN_PATH, fetch: memberBackend() });
-    assert.deepEqual(client, { kind: "redirect", to: CLIENT_SIGN_IN_PATH });
-    assert.equal(CLIENT_SIGN_IN_PATH, "/login", "the client sign-in path must be the one constant WO-10 changes");
+    assert.deepEqual(client, { kind: "redirect", to: "/invite" }, "the client shell must send a visitor without a session to the invitation entry");
+    // WO-10 changed the constant: a client's way in is their invitation
+    // link, so the entry says so with a contact hint — it is not the
+    // internal sign-in page.
+    assert.equal(CLIENT_SIGN_IN_PATH, "/invite", "the client sign-in path must be the invitation entry");
+    assert.notEqual(CLIENT_SIGN_IN_PATH, "/login", "the client shell sends a client to the internal sign-in page");
   } finally {
     restore();
   }

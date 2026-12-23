@@ -10,14 +10,20 @@
  */
 import { home } from "./en/home";
 import { login } from "./en/login";
-import { auth, signInRoute, signOutRoute } from "./en/auth";
+import { auth, signInRoute, signOutRoute, inviteRoute } from "./en/auth";
 import { shell } from "./en/shell";
 import { apiErrors } from "./en/api-errors";
 import { bridge } from "./en/bridge";
 import { admin } from "./en/admin";
+import { invite } from "./en/invite";
+import { landing } from "./en/landing";
+import { privacyNotice } from "./en/privacy";
 
 export const dictionaries = {
-  en: { home, login, auth, signInRoute, signOutRoute, shell, apiErrors, bridge, admin },
+  en: {
+    home, login, auth, signInRoute, signOutRoute, inviteRoute, shell, apiErrors, bridge, admin,
+    invite, landing, privacyNotice,
+  },
 } as const;
 
 export type Locale = keyof typeof dictionaries;

@@ -45,7 +45,20 @@ has no principal to bind a request session to, and acceptance's own
 work precedes the membership that would authorise one — the row-level
 policies leave ``invitations`` invisible to every client role, and
 that is exactly why the digest lookup belongs here, scoped by the
-token alone.
+token alone. The address route runs on it too, for the same reason.
+
+**The address route (WO-10).** ``POST /api/v1/invitations/address`` is
+the preview's twin for the server that signs a client in (ADR-032): it
+takes the same token body, sits behind the preview's own budgets and
+answers the same generic 404 — and where the preview answers the
+project, the organisation and a masked mailbox, it answers the invited
+address, one field and nothing else, for an invitation the preview
+calls ``valid`` or ``used``. It is called server to server by the
+frontend's sign-in route and is never in the browser bridge's
+allowlist, so the address never reaches a browser. Whoever holds a
+live link and calls this API directly can learn the address, which
+ADR-032 accepts in exchange for the client never typing one. Like the
+preview it writes nothing, and no address reaches a log line.
 """
 
 from __future__ import annotations
@@ -54,6 +67,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -171,6 +185,16 @@ class AcceptanceResponse(BaseModel):
     project_id: uuid.UUID
 
 
+class InvitationAddress(BaseModel):
+    """What the address route returns: the invited address, alone.
+
+    Answered only to the server that signs a client in (WO-10), never
+    to a browser: the route is not in the frontend bridge's allowlist.
+    """
+
+    email: str
+
+
 def looks_like_token(text: str) -> bool:
     """Return whether *text* has the shape of an invitation token.
 
@@ -206,6 +230,38 @@ def mask_email(email: str) -> str:
     """
     local, _, domain = email.partition("@")
     return f"{local[:1]}***@{domain}"
+
+
+#: The statuses in which an invitation can still be signed into, and so
+#: in which the address route answers. ``used`` is among them because the
+#: link is also how the person who accepted an invitation comes back
+#: (ADR-032).
+_SIGNABLE_STATUSES = frozenset({"valid", "used"})
+
+
+def _invitation_status(invitation: Invitation) -> str:
+    """Name one invitation's state as the person holding the link meets it.
+
+    One definition for every route that asks: the preview answers it and
+    the address route decides by it, so the two can never disagree about
+    what a link opens. The order is the rule. An invitation that was
+    accepted is ``used`` whatever else happened to it afterwards — the
+    acceptance route answers for the accepting user alone, expiry or
+    not. Then revoked, then expired, then ``valid``.
+
+    Args:
+        invitation: The invitation row.
+
+    Returns:
+        One of ``valid``, ``expired``, ``revoked`` or ``used``.
+    """
+    if invitation.accepted_at is not None:
+        return "used"
+    if invitation.revoked_at is not None:
+        return "revoked"
+    if invitation.expires_at <= utcnow():
+        return "expired"
+    return "valid"
 
 
 def _raise_value_error(message: str) -> None:
@@ -306,20 +362,73 @@ def preview_invitation(payload: TokenBody, request: Request) -> InvitationPrevie
     if row is None:
         _refuse_preview()
     invitation, title, organisation_name = row
-    if invitation.accepted_at is not None:
-        status_value = "used"
-    elif invitation.revoked_at is not None:
-        status_value = "revoked"
-    elif invitation.expires_at <= utcnow():
-        status_value = "expired"
-    else:
-        status_value = "valid"
     return InvitationPreview(
         project_title=title,
         organisation_name=organisation_name,
         masked_email=mask_email(invitation.email),
-        status=status_value,
+        status=_invitation_status(invitation),
     )
+
+
+@router.post(
+    "/invitations/address", response_model=InvitationAddress)
+def invitation_address(
+    payload: TokenBody, request: Request,
+) -> JSONResponse:
+    """Answer the invited address of one live invitation (WO-10 AC-7).
+
+    The preview's twin, for the server that signs a client in and never
+    for a browser. Anonymous, like the preview; the same token body, with
+    the token in the body and nowhere else; the preview's own two rate
+    budgets, spent from the same rows; the same refusal for a token the
+    database does not know, a string that is not a token's shape, and
+    every invitation the preview does not call ``valid`` or ``used`` —
+    expired, revoked — byte for byte, so a caller learns nothing about
+    which it met. For a live invitation it answers the address, one
+    field and nothing else, and writes nothing.
+
+    The answer is personal data, so it is returned as a ``JSONResponse``
+    the route builds itself — sent as-is, per FastAPI's own
+    documentation for returning a response directly — carrying
+    ``cache-control: no-store``, while the decorator's ``response_model``
+    still documents the one field. The dependencies are the preview's
+    own, in the preview's order, with nothing added and nothing between:
+    like the preview, the route needs no request session, because it
+    writes nothing.
+
+    Args:
+        payload: The token body.
+        request: The inbound request, for the source address.
+
+    Returns:
+        The invited address, alone, in a response that forbids caching.
+
+    Raises:
+        HTTPException: 429 with ``Retry-After`` past either of the
+            preview's budgets; 503 when the limiter's own state cannot
+            be written; 404 — the preview's generic one — for an
+            expired, revoked or unknown invitation and for a token of
+            the wrong shape.
+    """
+    settings = get_settings()
+    address = ratelimit.resolve_client_address(request, settings)
+    _enforce_limits("preview", address, payload.token, settings)
+    if not looks_like_token(payload.token):
+        _refuse_preview()
+    digest = hash_invitation_token(payload.token)
+    with SessionLocal() as session:
+        invitation = session.scalars(
+            select(Invitation).where(Invitation.token_hash == digest)
+        ).first()
+    if (invitation is None
+            or _invitation_status(invitation) not in _SIGNABLE_STATUSES):
+        # The reason is never named: unknown, expired and revoked are one
+        # answer, and neither the address nor the token is logged.
+        _refuse_preview()
+    answer = InvitationAddress(email=invitation.email)
+    return JSONResponse(
+        content=answer.model_dump(mode="json"),
+        headers={"cache-control": "no-store"})
 
 
 @router.post(

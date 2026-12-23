@@ -450,7 +450,7 @@ The client's first five minutes. The invitation page says who is asking and what
 - AC-6 Both pages pass axe-core and work at 360 px; the code input is one field with `autocomplete="one-time-code"`, a numeric input mode and a clear label. *(check: `cd frontend && node --import tsx --test tests/wo10_a11y.test.ts`)*
 - AC-7 `POST /api/v1/invitations/address` takes the token in the request body, never in a URL, and answers the invited address for a `valid` or `used` invitation; an expired, revoked or unknown invitation is the same generic 404 as the preview, and the route sits behind the preview's rate limits. *(check: `cd backend && .venv/bin/python -m pytest -q tests/test_wo10.py`)*
 
-**Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/app/auth/**`, `frontend/src/app/api/auth/**`, `backend/app/api/v1/invitations.py`, `backend/tests/test_wo10.py`, `README.md`
+**Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/app/auth/**`, `frontend/src/app/api/auth/**`, `backend/app/api/v1/invitations.py`, `backend/tests/test_wo10.py`, `backend/tests/test_wo05.py`, `README.md`
 
 **Out of scope:**
 

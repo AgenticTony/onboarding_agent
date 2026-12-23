@@ -6,7 +6,6 @@ export const shell = {
   adminTitle: "Admin",
   adminIntro: "The organisation's projects and invitations.",
   clientTitle: "Your project",
-  clientIntro: "The project you were invited to.",
   loading: "Loading…",
   error: "Something went wrong showing this page.",
   errorRetry: "Try again",

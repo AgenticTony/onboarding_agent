@@ -106,16 +106,24 @@ export function errorShapeJson(code: string, message: string, requestId: string)
  * @param status - The HTTP status to answer with.
  * @param code - The machine-readable code.
  * @param message - The message; static, dictionary-sourced, no secrets.
- * @param requestId - The id to stamp (header and body).
+ * @param headers - Extra response headers (a `Retry-After`, for one);
+ *   the request id is stamped on header and body regardless.
  * @returns The response, ready to return from a route.
  */
-export function errorResponse(status: number, code: string, message: string, requestId = newRequestId()): Response {
+export function errorResponse(
+  status: number,
+  code: string,
+  message: string,
+  headers: Record<string, string> = {},
+): Response {
+  const requestId = newRequestId();
   return new Response(errorShapeJson(code, message, requestId), {
     status,
     headers: {
       "content-type": "application/json",
       "X-Request-Id": requestId,
       "cache-control": "no-store",
+      ...headers,
     },
   });
 }
