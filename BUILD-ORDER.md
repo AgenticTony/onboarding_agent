@@ -52,19 +52,19 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-01** | [Decision: interface and interview languages for M1](#wo-01--decision-interface-and-interview-languages-for-m1) | 0 | owner_only | M1 | — | — | S | done 2026-12-13 |
 | **WO-02** | [Backend walking skeleton](#wo-02--backend-walking-skeleton) | 1 | build | M1 | WO-00 | privacy, new_dependency, deploy | M | merged 2026-12-14 (PR #4) |
 | **WO-03** | [Frontend walking skeleton](#wo-03--frontend-walking-skeleton) | 1 | build | M1 | WO-00 | new_dependency, deploy | M | merged 2026-12-14 (PR #3; owner step done) |
-| **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7) |
+| **WO-04** | [Database core, tenancy and row-level security](#wo-04--database-core-tenancy-and-row-level-security) | 1 | build | M1 | WO-02 | rls, migration, new_dependency, deploy | M | merged 2026-12-14 (PR #6, PR #7); log fix 2026-12-23 (PR #42) |
 | **WO-05** | [Authentication and principals](#wo-05--authentication-and-principals) | 1 | build | M1 | WO-04 | auth, new_dependency | M | merged 2026-12-14 (PR #10) |
 | **WO-06** | [Admin API for organisations, clients, projects and invitations](#wo-06--admin-api-for-organisations-clients-projects-and-invitations) | 1 | build | M1 | WO-05 | auth, external_service, privacy, rls, migration, new_dependency | M | merged 2026-12-14 (PR #13, PR #17) |
 | **WO-07** | [Invitation acceptance and consent](#wo-07--invitation-acceptance-and-consent) | 1 | build | M1 | WO-06 | auth, privacy, rls, migration, external_service | M | merged 2026-12-15 (PR #24) |
 | **WO-08** | [Frontend authentication, API bridge and app shells](#wo-08--frontend-authentication-api-bridge-and-app-shells) | 1 | build | M1 | WO-03, WO-05, WO-06 | auth, new_dependency | M | merged 2026-12-15 (PR #23) |
 | **WO-09** | [Admin screens for projects and invitations](#wo-09--admin-screens-for-projects-and-invitations) | 2 | build | M1 | WO-08 | new_dependency | M | merged 2026-12-15 (PR #29) |
-| **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08, WO-09 | auth, privacy | M | not started |
+| **WO-10** | [Client screens for invitation acceptance and onboarding](#wo-10--client-screens-for-invitation-acceptance-and-onboarding) | 2 | build | M1 | WO-07, WO-08, WO-09 | auth, privacy | M | merged 2026-12-23 (PR #45); owner steps open |
 | **WO-11** | [Discovery framework, coverage and planner](#wo-11--discovery-framework-coverage-and-planner) | 2 | build | M1 | WO-04 | rls, migration, safety | M | merged 2026-12-14 (PR #9, PR #12) |
 | **WO-12** | [Model provider layer and usage ledger](#wo-12--model-provider-layer-and-usage-ledger) | 2 | build | M1 | WO-04 | external_service, privacy, rls, migration, new_dependency | M | merged (S1 2026-12-14, PR #14; S2 2026-12-15, PR #21) |
 | **WO-13** | [Job queue and extraction pipeline](#wo-13--job-queue-and-extraction-pipeline) | 2 | build | M1 | WO-11, WO-12 | safety, rls, migration, external_service, privacy | M | merged (S1 2026-12-15, PR #28; S2 2026-12-16, PR #33) |
-| **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service, safety | M | in progress (S1 merged 2026-12-17, PR #38) |
+| **WO-14** | [Interview API](#wo-14--interview-api) | 2 | build | M1 | WO-07, WO-13 | privacy, rls, migration, external_service, safety | M | in progress (S1 merged 2026-12-17, PR #38; its follow-up 2026-12-23, PR #41) |
 | **WO-15** | [Client interview screen](#wo-15--client-interview-screen) | 2 | build | M1 | WO-10, WO-14 | — | M | not started |
-| **WO-16** | [Document uploads and quarantine storage](#wo-16--document-uploads-and-quarantine-storage) | 2 | build | M1 | WO-08, WO-13 | privacy, external_service, rls, migration, new_dependency | M | not started |
+| **WO-16** | [Document uploads and quarantine storage](#wo-16--document-uploads-and-quarantine-storage) | 2 | build | M1 | WO-08, WO-13 | privacy, external_service, rls, migration, new_dependency | M | in progress (S1 merged 2026-12-23, PR #44) |
 | **WO-17** | [Malware scanning](#wo-17--malware-scanning) | 2 | build | M1 | WO-13, WO-16 | external_service, privacy, new_dependency, deploy | M | not started |
 | **WO-18** | [Document extraction and grounding](#wo-18--document-extraction-and-grounding) | 2 | build | M1 | WO-13, WO-17 | privacy, external_service, rls, migration, new_dependency | M | not started |
 | **WO-19** | [Findings, follow-up questions and complexity assessment](#wo-19--findings-follow-up-questions-and-complexity-assessment) | 2 | build | M1 | WO-13, WO-18 | safety, external_service, privacy, rls, migration | M | not started |
@@ -74,7 +74,7 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-23** | [Admin review workspace](#wo-23--admin-review-workspace) | 3 | build | M1 | WO-09, WO-22 | new_dependency | M | not started |
 | **WO-24** | [Client review screen](#wo-24--client-review-screen) | 3 | build | M1 | WO-10, WO-15, WO-22 | — | M | not started |
 | **WO-25** | [Handover export package](#wo-25--handover-export-package) | 3 | build | M1 | WO-22, WO-23 | privacy, rls, migration, new_dependency | M | not started |
-| **WO-26** | [Audit log](#wo-26--audit-log) | 4 | build | M1 | WO-06 | auth, privacy, safety, rls, migration | M | not started |
+| **WO-26** | [Audit log](#wo-26--audit-log) | 4 | build | M1 | WO-06 | auth, privacy, safety, rls, migration | M | in progress (S1 merged 2026-12-23, PR #43) |
 | **WO-27** | [Security hardening](#wo-27--security-hardening) | 4 | build | M1 | WO-16, WO-26 | auth, privacy, deploy | M | not started |
 | **WO-28** | [Retention, deletion and consent](#wo-28--retention-deletion-and-consent) | 4 | build | M1 | WO-14, WO-16, WO-26 | privacy, rls, migration | M | not started |
 | **WO-29** | [Observability and operations](#wo-29--observability-and-operations) | 4 | build | M1 | WO-13 | privacy, external_service, new_dependency | M | not started |
@@ -269,6 +269,8 @@ Tenant isolation is the property the product must never lose, so it is enforced 
 
 **Execution record — 2026-12-14.** Merged as two pull requests: S1 in PR #6 (`cb4ee23`) and S2 in PR #7 (`fce273c`). Built in three review rounds per slice; 32 tests on the Postgres leg, 0 skipped, with the CI guard refusing a skip. Deviations from the order: `organisations` is the tenant root and carries no `organisation_id`; children reference parents through composite same-organisation foreign keys, because foreign-key checks bypass row-level security; `alembic_version` is revoked and forced under row-level security; every migration applies the whole live policy package, so revision `0001` converges on the full package on a fresh database and `0002` exists for a pre-existing one. Carried forward: the service login needs `BYPASSRLS` and membership in `authenticated` (provisioned for a non-superuser role, verified on a non-superuser shape); `GRANT USAGE ON SCHEMA public TO authenticated` runs unguarded and must be guarded if a migration role without that grant is ever used; the models define no ORM relationships, so multi-table seeds flush one dependency level at a time; the engine lock and connection pool are not proven under concurrent load; hosted Supabase was simulated, not contacted.
 
+**Execution record — 2026-12-23, log fix.** Merged as PR #42 (`fbb077d`; 176 passed and 31 were skipped on SQLite, 207 passed and none was skipped on Postgres, the image built and booted). A failed statement wrote its row's values into the log, a client's words among them, against invariant 8. Every engine, the migrations' included, is now built by `create_engine_hiding_parameters` in `backend/app/core/database.py`, which hides the statement's parameters and removes row values from the driver's own message; a test refuses an engine built any other way. The cost is that a Postgres error loses its DETAIL, HINT and CONTEXT lines in the log; constraint, table and column names stay.
+
 **Out of scope:**
 
 - No authentication and no principal resolution (WO-05).
@@ -452,6 +454,8 @@ The client's first five minutes. The invitation page says who is asking and what
 
 **Scope:** `frontend/src/app/invite/**`, `frontend/src/app/p/**`, `frontend/src/lib/auth/**`, `frontend/src/lib/api/**`, `frontend/src/components/client/**`, `frontend/src/components/privacy/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `frontend/src/app/auth/**`, `frontend/src/app/api/auth/**`, `backend/app/api/v1/invitations.py`, `backend/tests/test_wo10.py`, `backend/tests/test_wo05.py`, `README.md`
 
+**Execution record — 2026-12-23.** Merged as PR #45 (`2353608`; 238 passed and 72 were skipped on SQLite, 310 passed and none was skipped on Postgres, 224 frontend tests passed, the image built and booted). The built app was also driven in a browser at 360 px, against a stand-in backend and sign-in provider. The scope was widened by `backend/tests/test_wo05.py`: that file pins the routes that work without a sign-in, and the address route (AC-7) is the second. Not verified: no real email was sent and no real sign-in was made, and the accessibility tests do not check colour contrast. Both owner steps below are open, and the email template of step 2 comes first: without it the email may carry only the link.
+
 **Out of scope:**
 
 - The interview screen itself (WO-15).
@@ -599,6 +603,8 @@ The conversation endpoint the client screens and, later, the voice agent share. 
 
 **Execution record — 2026-12-17, S1.** Merged as PR #38 (`2a216d9`, 2026-12-17; 171 passed and 31 were skipped on SQLite, 202 passed and none was skipped on Postgres, the image built and booted). S1 went through three review rounds. Its review left three items for a follow-up under this order, to be built before S2 is briefed: the assistant message and its extraction job are committed in one transaction, so the job is never claimable before the message is and neither exists without the other — the scope gains `backend/app/jobs/queue.py` for it; every refusal of the door before the provider is called (a configuration error, an exhausted budget, a gate that offered no seat) is logged with the error's class and the ids alone, and a configuration error is its own code, never `provider_error`; and the provider client's `stream()` failure mapping is proven through the real client over the stubbed transport, which no test on `main` covers. Two further facts of S1 are recorded for the orders that follow: a turn that fails leaves the client's words in the transcript without an extraction job until the client posts again, and a second turn posted while the first reply still streams is accepted and planned without it. Whether either changes is the owner's decision; both belong to S2's brief.
 
+**Execution record — 2026-12-23, S1's follow-up.** Merged as PR #41 (`65d65e7`; 197 passed and 31 were skipped on SQLite, 228 passed and none was skipped on Postgres, the image built and booted). It built the three items above. The reply and its extraction job are one transaction, for which `queue.offer` takes an optional session; every refusal before the provider is called is logged once, with its class and ids alone, and a configuration error is `model_not_configured`; the streamed failure mapping is tested through the real client, and was right. Because the two rows are now one write, a reply that cannot be stored also leaves the client's words without an extraction job: the first of the two facts above covers this case too. Carried forward: the log tests of this follow-up count every WARNING in the capture, so under `python -X dev`, which CI does not use, asyncio's notice of a step slower than 0.1 s fails one of them now and then; they should count the turn runner's own logger only.
+
 **Out of scope:**
 
 - The interview screen (WO-15) and voice (M2).
@@ -661,6 +667,8 @@ Clients upload briefs, spreadsheets and screenshots. Nothing an upload claims ab
 
 - S1 — Upload API, validation, quarantine storage and downloads (AC-1, AC-2, AC-3, AC-4, AC-5, AC-6)
 - S2 — Client upload screen (AC-7)
+
+**Execution record — 2026-12-23, S1.** Merged as PR #44 (`16f17a1`; 237 passed and 72 were skipped on SQLite, 309 passed and none was skipped on Postgres, the image built and booted). Its migration is `0011`, after WO-26's `0010`. No scanner exists before WO-17, so until then no document becomes `clean` and none can be downloaded. Not verified: every storage call ran against a stub. Before real use, one file must be uploaded, promoted and downloaded on a real Supabase project whose bucket is private; the last two steps wait for WO-17. S2, the upload screen, is open.
 
 **Out of scope:**
 
@@ -964,6 +972,8 @@ Who did what to which project, kept where nobody can change it. Events have been
 
 - S1 — An append-only table, the one record seam over every writer of today, detail hygiene and the organisation's read and export (AC-1, AC-2, AC-4, AC-5)
 - S2 — Every action of the pinned list leaves its event, proved through the API (AC-3)
+
+**Execution record — 2026-12-23, S1.** Merged as PR #43 (`5d503b4`; 207 passed and 69 were skipped on SQLite, 276 passed and none was skipped on Postgres, the image built and booted). `record()` in `backend/app/audit/recorder.py` replaced `record_event()` in every writer; migration `0010` adds the append-only guard and the columns `actor_type` and `request_id`, which stay `NULL` on older rows. A test that must delete audit rows uses `backend/tests/audit_scratch.py`. For the orders that follow: S2 needs a decision on where an authentication failure is kept, because it has no organisation and every audit row needs one; WO-28 cannot delete audit rows past the guard and has to call `remove_audit_guard()` and re-apply the policies in one transaction; and the table's owner can still drop the trigger with a schema change. Not verified: the exported CSV was not opened in Excel.
 
 **Out of scope:**
 
