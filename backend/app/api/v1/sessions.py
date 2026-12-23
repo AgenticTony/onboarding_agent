@@ -19,8 +19,8 @@ Three routes, all under a project's path:
   rate-limit, store the client's message, plan with the coverage
   engine, then stream the reply as server-sent events as the provider
   yields it — ``token``, ``message.end``, ``error``, with heartbeat
-  comments — storing the assistant message and offering the
-  extraction job when the stream completed (AC-2, AC-6, AC-7).
+  comments — committing the assistant message and its extraction job
+  in one transaction when the stream completed (AC-2, AC-6, AC-7).
 
 **The session's lifecycle across the stream.** The request session —
 ``RequestDB``, declared with ``scope="function"`` — commits and closes
@@ -41,11 +41,12 @@ a first turn without a recorded consent will be refused there with
 403 ``consent_required``, before a word is written.
 
 **A client who leaves does not stop the turn.** The runner thread is
-detached from the response: it finishes the provider call, stores the
-complete assistant message and offers the job regardless, bounded by
-the turn's deadline — the response just stops being read (AC-7). A
-provider failure stores nothing, and the one SSE ``error`` event
-carries the retryable flag.
+detached from the response: it finishes the provider call and commits
+the complete assistant message and its job as one write regardless,
+bounded by the turn's deadline — the response just stops being read
+(AC-7). A failed model call and a failed write each store nothing, and
+the one SSE ``error`` event carries a code that says which happened and
+the retryable flag.
 """
 
 from __future__ import annotations
@@ -88,6 +89,7 @@ from app.interview.turns import (
 )
 from app.llm.client import (
     LLMBudgetExhaustedError,
+    LLMConfigurationError,
     LLMConnectionError,
     LLMError,
     LLMGateTimeoutError,
@@ -129,7 +131,14 @@ _ERROR_EVENT = "error"
 _RETRYABLE: tuple[type[LLMError], ...] = (
     LLMConnectionError, LLMTurnTimeoutError, LLMGateTimeoutError)
 
-#: The SSE error codes the stream can name, by typed failure class.
+#: The SSE error codes the stream can name, by typed failure class. The
+#: order matters where one class inherits another: the spend cap is a
+#: provider error, so its row is read first. A class no row names — the
+#: base ``LLMError``, which the budget check raises when it cannot read
+#: the ledger — takes ``_UNMAPPED_ERROR_CODE``. Together with
+#: ``turn_persistence_failed``, ``turn_failed`` and the reader's own
+#: ``turn_timeout``, this is the whole set an interview client can
+#: read; the interview screen (WO-15) builds on it.
 _ERROR_CODES: tuple[tuple[type[LLMError], str], ...] = (
     (LLMRefusalError, "model_refused"),
     (LLMTruncationError, "model_truncated"),
@@ -137,10 +146,16 @@ _ERROR_CODES: tuple[tuple[type[LLMError], str], ...] = (
     (LLMGateTimeoutError, "gate_timeout"),
     (LLMBudgetExhaustedError, "budget_exhausted"),
     (LLMSpendLimitError, "spend_limit"),
+    (LLMConfigurationError, "model_not_configured"),
     (LLMConnectionError, "provider_unreachable"),
     (LLMIncompleteTurnError, "incomplete_reply"),
     (LLMProviderError, "provider_error"),
 )
+
+#: The code for a typed failure no row names. It says the call failed
+#: and no more — never ``provider_error``, which would blame a provider
+#: that nothing says was called.
+_UNMAPPED_ERROR_CODE = "model_call_failed"
 
 
 class MessageResponse(BaseModel):
@@ -707,12 +722,18 @@ def _end_frame(reply: TurnReply, turn: int) -> str:
 def _error_frame(
         error: LLMError | TurnPersistenceError | TurnUnexpectedError,
 ) -> str:
-    """Return one error event's frame, with the retryable flag.
+    """Return one error event's frame, with the code and the retryable flag.
 
-    A failure that is not the model's — the reply completed but a
-    write after it failed, or the turn failed in a way no typed
-    outcome names — is its own code and never retryable: waiting
-    cannot repair it, and re-posting is a new turn either way.
+    A failure that is not the model's — the reply completed but its
+    one write failed, or the turn failed in a way no typed outcome
+    names — is its own code and never retryable: waiting cannot repair
+    it, and re-posting is a new turn either way. A typed failure of the
+    model call takes its row's code, and a class no row names takes
+    ``model_call_failed``; the flag is true only for the failures that
+    pass with time — a connection that could not be made, the turn's
+    deadline, a gate that offered no seat. A misdeployment is its own
+    code, ``model_not_configured``, and never retryable: no provider
+    was called.
     """
     if isinstance(error, TurnPersistenceError):
         code = "turn_persistence_failed"
@@ -721,7 +742,7 @@ def _error_frame(
         code = "turn_failed"
         retryable = False
     else:
-        code = "provider_error"
+        code = _UNMAPPED_ERROR_CODE
         for klass, name in _ERROR_CODES:
             if isinstance(error, klass):
                 code = name

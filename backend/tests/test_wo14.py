@@ -36,6 +36,18 @@ its policies), the migration's own cycle, and the live-server tests
 (``*_live_server`` — the one place this suite opens a real socket; the
 sockets-refused run excludes them by name).
 
+The follow-up to S1 (2026-12-17) adds three groups under the same
+criteria, each named for its goal: ``test_followup_one_write_*`` prove
+the assistant message and its extraction job are one write, so a worker
+never claims the job before the reply is and a failed write stores
+neither (AC-2, AC-7); ``test_followup_door_refusal_*`` and
+``test_followup_untyped_failure_*`` prove every refusal of the
+model-call door is logged once with its class and ids alone and carries
+a code that names what happened (AC-7); and
+``test_followup_stream_failure_mapping`` proves the provider client's
+streamed failure mapping through the real client over the in-memory
+transport.
+
 Everything here is hermetic: no network, no key, no real model call —
 every answer comes from a scripted provider or a recorded response
 over an in-memory transport. Application modules this order adds are
@@ -49,11 +61,14 @@ import contextlib
 import dataclasses
 import datetime
 import json
+import logging
 import os
+import re
 import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -2012,56 +2027,862 @@ def test_ac_7_stalled_provider_ends_at_the_deadline(
                   what="the stalled turn's ledger row")
 
 
-def test_ac_7_process_death_between_message_and_job(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """AC-7 with attack 4: the order that fails safe, proven.
+# ----------------------------------------------------------------------
+# The follow-up to S1, goal 1: the reply and its job are one write
+# ----------------------------------------------------------------------
 
-    The extraction job is offered before the assistant message is
-    committed. The route committed the client's message before the
-    provider was called, so the job's turn always holds the words the
-    extraction quotes: a failure between the two writes (a dead queue,
-    a deploy restart) loses the reply's phrasing from the transcript —
-    the client watched it stream — and never the extraction, and the
-    missing job is repaired by re-offering the same idempotent key.
-    A write failure after the stream is its own terminal event, not a
-    dead thread: the client is answered, not left heartbeating.
+
+def _open_session_for_turns(
+        client: StreamClientLike, world: _World) -> tuple[str, str]:
+    """Start the project's session and return its id and the turn path.
+
+    Args:
+        client: The application's test client.
+        world: The world whose project's session is started.
+
+    Returns:
+        The session's id string and the path a turn is posted to.
     """
-    from app.jobs import queue
+    started = client.post(
+        f"/api/v1/projects/{world.project_id}/sessions",
+        headers=_auth(world.client_user_id))
+    assert started.status_code == 201, started.text
+    return (started.json()["id"],
+            f"/api/v1/projects/{world.project_id}/session/turns")
 
-    client = _client()
-    with _interview_world(tmp_path) as world:
-        project = world.project_id
-        started = client.post(
-            f"/api/v1/projects/{project}/sessions",
+
+def _post_turn(
+        client: StreamClientLike, turn_path: str, world: _World,
+        text: str) -> tuple[list[tuple[str, str]], float]:
+    """Post one turn and return its events and how long the client waited.
+
+    The turn's deadline and heartbeat are set at five seconds, so a
+    failure that is answered at once is told from one answered at the
+    deadline by the wait alone.
+
+    Args:
+        client: The application's test client.
+        turn_path: The path a turn is posted to.
+        world: The world whose client member posts.
+        text: The client's words.
+
+    Returns:
+        The parsed events and the seconds the request took.
+    """
+    began = time.monotonic()
+    with _app_settings(
+            interview_turn_timeout_seconds=5.0,
+            interview_heartbeat_seconds=5.0,
+            interview_turn_rate_limit=50):
+        status, _, sse = _sse_body(
+            client, turn_path, json_body={"text": text},
             headers=_auth(world.client_user_id))
-        assert started.status_code == 201, started.text
-        session_id = started.json()["id"]
+    assert status == 200, sse
+    return _parse_sse(sse)[0], time.monotonic() - began
 
-        # a stored client message for turn 1, as the route would leave it
-        from app.core import database
-        from app.models.interview import Message
+
+def _one_terminal_error(
+        events: list[tuple[str, str]], waited: float) -> dict[str, Any]:
+    """Assert the stream ended in one at-once persistence failure.
+
+    Args:
+        events: The turn's parsed events.
+        waited: How long the client waited for the stream.
+
+    Returns:
+        The error event's payload.
+    """
+    names = [name for name, _ in events]
+    assert names[-1] == "error", names
+    assert names.count("error") == 1, names
+    assert "message.end" not in names, names
+    failure = json.loads(events[-1][1])
+    assert failure["code"] == "turn_persistence_failed", failure
+    assert failure["retryable"] is False, failure
+    assert waited < 2.0, (
+        f"the client waited {waited:.1f}s for a failed write — it must"
+        " be answered at once, not at the deadline")
+    return failure
+
+
+def _assert_gate_empty() -> None:
+    """Wait for the process gate to hold no seat, and fail if it keeps one."""
+    from app.llm.calls import gate_in_flight
+
+    _wait_for(lambda: gate_in_flight() == 0, what="the gate to empty")
+
+
+@contextlib.contextmanager
+def _statement_log() -> Iterator[list[str]]:
+    """Record each statement the engine executed, first words only.
+
+    A statement is recorded after it has run, so a refused statement never
+    appears: what the list holds, the database took — and what a rollback
+    then undoes.
+
+    Yields:
+        The list the statements join, in execution order.
+    """
+    from sqlalchemy import event
+
+    from app.core import database
+
+    executed: list[str] = []
+
+    def record(
+            conn: object, cursor: object, statement: str, parameters: object,
+            context: object, executemany: bool) -> None:
+        """Append one executed statement's first words."""
+        executed.append(" ".join(statement.split()[:4]))
+
+    engine = database.get_engine()
+    event.listen(engine, "after_cursor_execute", record)
+    try:
+        yield executed
+    finally:
+        event.remove(engine, "after_cursor_execute", record)
+
+
+@contextlib.contextmanager
+def _refuse_job_inserts() -> Iterator[None]:
+    """Make the database itself refuse every insert into ``jobs``.
+
+    A trigger raises on the insert on both databases, so the refusal is
+    the database's own and reaches the application as a real driver
+    error. The trigger is dropped on exit.
+
+    Yields:
+        Nothing: the block runs while inserts into ``jobs`` are refused.
+    """
+    from sqlalchemy import text
+
+    from app.core import database
+
+    if the_bootstrap.IS_POSTGRES:
+        create = (
+            "CREATE FUNCTION wo14_followup_refuse_job() RETURNS trigger"
+            " AS $$ BEGIN RAISE EXCEPTION 'the job insert is refused';"
+            " END $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER wo14_followup_refuse_job BEFORE INSERT ON jobs"
+            " FOR EACH ROW EXECUTE FUNCTION wo14_followup_refuse_job()",
+        )
+        drop = (
+            "DROP TRIGGER IF EXISTS wo14_followup_refuse_job ON jobs",
+            "DROP FUNCTION IF EXISTS wo14_followup_refuse_job()",
+        )
+    else:
+        create = (
+            "CREATE TRIGGER wo14_followup_refuse_job BEFORE INSERT ON jobs"
+            " BEGIN SELECT RAISE(ABORT, 'the job insert is refused');"
+            " END",
+        )
+        drop = ("DROP TRIGGER IF EXISTS wo14_followup_refuse_job",)
+    with database.SessionLocal() as session:
+        for statement in create:
+            session.execute(text(statement))
+        session.commit()
+    try:
+        yield
+    finally:
         with database.SessionLocal() as session:
-            session.add(Message(
-                id=uuid.uuid4(), organisation_id=world.organisation_id,
-                project_id=project,
-                session_id=uuid.UUID(session_id), turn=1, role="client",
-                sender_user_id=world.client_user_id, text=_CLIENT_WORDS))
+            for statement in drop:
+                session.execute(text(statement))
             session.commit()
 
+
+@contextlib.contextmanager
+def _sqlite_busy_timeout(milliseconds: int) -> Iterator[None]:
+    """Shorten SQLite's busy wait for every connection opened inside.
+
+    On SQLite a statement that meets another connection's write lock waits
+    the driver's busy timeout — five seconds by default — before it fails
+    "database is locked". The tests that meet that lock on purpose want the
+    same answer quickly, so every connection opened inside this block gets
+    a shorter wait; the engine's pooled connections are dropped at each
+    end so none keeps the other wait. PostgreSQL has no such lock: nothing
+    happens there.
+
+    Args:
+        milliseconds: The busy wait, in milliseconds.
+
+    Yields:
+        Nothing: the block runs with the shorter wait.
+    """
+    from sqlalchemy import event
+
+    from app.core import database
+
+    if the_bootstrap.IS_POSTGRES:
+        yield
+        return
+    engine = database.get_engine()
+
+    def shorten(dbapi_connection: object, _record: object) -> None:
+        """Set one fresh connection's busy wait."""
+        dbapi_connection.execute(  # type: ignore[attr-defined]
+            f"PRAGMA busy_timeout = {milliseconds}")
+
+    event.listen(engine, "connect", shorten)
+    engine.dispose()
+    try:
+        yield
+    finally:
+        event.remove(engine, "connect", shorten)
+        engine.dispose()
+
+
+@contextlib.contextmanager
+def _failing_first_commit() -> Iterator[None]:
+    """Make the database itself refuse the reply transaction's commit.
+
+    The hook waits until the job row's insert has run inside the reply's
+    transaction — both rows are written and nothing is committed — and
+    then, once: on PostgreSQL it terminates that transaction's own
+    backend, which is what a lost connection looks like from the server;
+    on SQLite a second connection opens a read transaction and holds it,
+    so the commit cannot take the exclusive lock the rollback journal
+    needs and fails "database is locked" once its busy wait runs out.
+    Exactly one commit is lost: the reader is let go the moment a later
+    write asks the pool for a connection, so a second write of its own —
+    the order S1 shipped — would still commit.
+
+    Yields:
+        Nothing: the block runs with the next commit sabotaged.
+    """
+    from sqlalchemy import event, text
+
+    from app.core import database
+
+    engine = database.get_engine()
+    holder: dict[str, object] = {}
+    armed = {"live": True}
+
+    def release(*_pool_arguments: object) -> None:
+        """Let the reader go: the writer blocked on it may finish."""
+        raw = holder.pop("raw", None)
+        if raw is not None:
+            raw.driver_connection.execute("ROLLBACK")
+            raw.close()
+
+    def sabotage(
+            conn: object, cursor: object, statement: str, parameters: object,
+            context: object, executemany: bool) -> None:
+        """Fail the transaction whose job insert just ran."""
+        if not armed["live"] or not statement.lstrip().upper().startswith(
+                "INSERT INTO JOBS"):
+            return
+        armed["live"] = False
+        if the_bootstrap.IS_POSTGRES:
+            backend = conn.connection.dbapi_connection.info.backend_pid  # type: ignore[attr-defined]
+            with database.SessionLocal() as other:
+                other.execute(text("SELECT pg_terminate_backend(:backend)"),
+                              {"backend": backend})
+                other.commit()
+        else:
+            raw = engine.raw_connection()
+            raw.driver_connection.execute("BEGIN")
+            raw.driver_connection.execute(
+                "SELECT count(*) FROM messages").fetchall()
+            holder["raw"] = raw
+            event.listen(engine, "checkout", release)
+
+    event.listen(engine, "after_cursor_execute", sabotage)
+    try:
+        yield
+    finally:
+        event.remove(engine, "after_cursor_execute", sabotage)
+        if not the_bootstrap.IS_POSTGRES:
+            event.remove(engine, "checkout", release)
+        release()
+
+
+def _persistence_failure_record(
+        caplog: pytest.LogCaptureFixture, *, session_id: uuid.UUID,
+        turn: int) -> logging.LogRecord:
+    """Return the one ERROR record the runner wrote for a failed write.
+
+    The record carries the error's class, the session id and the turn —
+    a driver error's text holds the statement and its parameters, the
+    reply's text among them, so none of it may reach a log line — and no
+    exception information: a formatted traceback would carry it too.
+
+    Args:
+        caplog: The test's captured records.
+        session_id: The session the failed turn belongs to.
+        turn: The failed turn's number.
+
+    Returns:
+        The one record.
+    """
+    errors = [record for record in caplog.records
+              if record.levelno == logging.ERROR]
+    assert len(errors) == 1, [record.getMessage() for record in errors]
+    record = errors[0]
+    assert record.name == "app.interview.turns", record.name
+    message = record.getMessage()
+    assert f"session_id={session_id}" in message, message
+    assert f"turn={turn}" in message, message
+    assert "error=" in message, message
+    assert record.exc_info is None, "a failed write's record carries a traceback"
+    assert "Traceback" not in logging.Formatter().format(record)
+    assert "INSERT INTO" not in message and "SQL:" not in message
+    return record
+
+
+def test_followup_one_write_offer_joins_a_callers_transaction(
+        tmp_path: Path) -> None:
+    """Goal 1, the queue's side: an offer can join a caller's transaction.
+
+    ``queue.offer`` takes one more keyword, ``session``. Handed one, the
+    offer writes its row in the caller's transaction and commits nothing
+    of its own: another session sees no job until the caller commits, and
+    a rollback takes the job with whatever else the caller wrote. The
+    offer's rules are the same in both modes — the registered kind, the
+    attempt budget, idempotent by ``(kind, job_key)`` within a project,
+    the first offer's payload kept. One thing differs: inside a
+    transaction a refused insert cannot be recovered by re-reading the
+    winner of a race, because the refused statement has failed the whole
+    transaction, so it propagates to the caller.
+    """
+    from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
+
+    from app.core import database
+    from app.jobs import queue
+    from app.jobs.handlers.extract_turn import EXTRACT_TURN_KIND
+    from app.jobs.registry import UnknownJobKind, spec
+    from app.models import Job
+    from app.models.interview import Message
+
+    with _interview_world(tmp_path) as world:
+        session_id = _seed_session(world)
+
+        def offer(
+                job_key: str, *, payload: dict[str, object] | None,
+                session: object = None, kind: str = EXTRACT_TURN_KIND,
+                max_attempts: int | None = None) -> uuid.UUID:
+            """Offer one job of this world, in the mode *session* selects."""
+            return queue.offer(
+                kind=kind, job_key=job_key,
+                organisation_id=world.organisation_id,
+                project_id=world.project_id, payload=payload,
+                max_attempts=max_attempts, session=session)
+
+        def jobs_now(job_key: str) -> list[tuple[Any, Any, Any]]:
+            """Read one key's job rows as a session of their own sees them.
+
+            Args:
+                job_key: The key to read.
+
+            Returns:
+                The rows' id, payload and status.
+            """
+            with database.SessionLocal() as reader:
+                return reader.execute(select(
+                    Job.id, Job.payload, Job.status).where(
+                    Job.job_key == job_key)).all()
+
+        key = f"turn:{session_id}:1"
+
+        # --- joined: written in the caller's transaction, nothing committed
+        with database.SessionLocal() as writer, writer.begin():
+            writer.add(Message(
+                id=uuid.uuid4(), organisation_id=world.organisation_id,
+                project_id=world.project_id, session_id=session_id, turn=1,
+                role="client", sender_user_id=world.client_user_id,
+                text="Written beside the job."))
+            writer.flush()
+            first = offer(key, payload={
+                "session_id": str(session_id), "turn": 1}, session=writer)
+            assert writer.in_transaction(), (
+                "a joined offer ended the caller's transaction")
+            assert jobs_now(key) == [], (
+                "a joined offer committed on its own: another session"
+                " sees the job")
+            # idempotent inside the transaction too: the same key is the
+            # same job, and the first offer's payload is the one kept
+            again = offer(key, payload={
+                "session_id": str(session_id), "turn": 999}, session=writer)
+            assert again == first
+        rows = jobs_now(key)
+        assert len(rows) == 1 and rows[0][1] == {
+            "session_id": str(session_id), "turn": 1}, rows
+        assert rows[0][2] == "pending"
+        with database.SessionLocal() as reader:
+            stored = reader.scalars(select(Job).where(Job.id == first)).one()
+            assert stored.max_attempts == spec(EXTRACT_TURN_KIND).max_attempts
+            assert stored.attempts == 0
+            assert stored.project_id == world.project_id
+            assert len(reader.scalars(select(Message.id).where(
+                Message.session_id == session_id)).all()) == 1
+
+        # --- the two modes agree on one key: an offer of its own finds it
+        assert offer(key, payload=None) == first
+
+        # --- joined and rolled back: the job goes with the caller's write
+        with (pytest.raises(RuntimeError, match="the caller backed out"),
+              database.SessionLocal() as writer, writer.begin()):
+            writer.add(Message(
+                id=uuid.uuid4(), organisation_id=world.organisation_id,
+                project_id=world.project_id, session_id=session_id,
+                turn=2, role="client",
+                sender_user_id=world.client_user_id, text="Undone."))
+            offer(f"turn:{session_id}:2", payload=None, session=writer)
+            raise RuntimeError("the caller backed out")
+        assert len(_job_rows(world)) == 1, (
+            "a rolled-back transaction left its job behind")
+        assert len(_messages_of(world)) == 1, (
+            "a rolled-back transaction left its message behind")
+
+        # --- joined and refused: the insert's refusal is the caller's
+        with (_refuse_job_inserts(), pytest.raises(DBAPIError),
+              database.SessionLocal() as writer, writer.begin()):
+            offer(f"turn:{session_id}:3", payload={
+                "session_id": str(session_id), "turn": 3},
+                session=writer)
+        assert len(_job_rows(world)) == 1
+
+        # --- the offer's own refusals come before any write, joined or not
+        with database.SessionLocal() as writer, writer.begin():
+            with pytest.raises(UnknownJobKind):
+                offer("any-key", payload=None, session=writer,
+                      kind="no.such.kind")
+            with pytest.raises(ValueError, match="max_attempts"):
+                offer(f"turn:{session_id}:4", payload=None, session=writer,
+                      max_attempts=0)
+        assert len(_job_rows(world)) == 1
+
+
+def test_followup_one_write_a_worker_draining_before_the_commit(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Goal 1, proof (a): a worker never claims the job before the reply is.
+
+    The reply's two rows are one transaction. The runner is stalled after
+    the job's insert has run inside it and before it commits — on the
+    order S1 shipped, this is the gap between the two writes — while a
+    worker drains the queue:
+
+    * on PostgreSQL the claim sees neither row: nothing is claimable and
+      no handler runs;
+    * on SQLite the claim meets the file lock the open write holds and
+      fails "database is locked": again nothing is claimed.
+
+    Either way the worker finds both rows or neither, and a reader of its
+    own sees the same. Then the commit lands, a second drain claims the
+    job, and the handler reads the turn whole — the client's words with
+    the assistant's reply beside them, never the client's words alone.
+    """
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
+    import app.interview.turns as turns_module
+    import app.llm.calls as calls_module
+    from app.core import database
+    from app.discovery.extraction.schema import (
+        ExtractedCandidate,
+        ExtractedQuote,
+        ExtractionOutput,
+    )
+    from app.jobs import queue
+    from app.llm.client import LLMResult
+    from app.llm.providers.fake_client import FakeLLMClient
+    from app.llm.purposes import Purpose
+    from app.models import Job
+    from app.models.interview import Message
+
+    with _interview_world(tmp_path) as world, _sqlite_busy_timeout(200):
+        session_id = _seed_session(world)
+        client_ids = _seed_turn(
+            world, session_id, 1, client_text=_CLIENT_WORDS)
+        key = f"turn:{session_id}:1"
+
+        # the worker's model call is scripted, so a job it does claim
+        # runs to its end instead of failing on an unscripted provider
+        answer = ExtractionOutput(
+            candidates=(ExtractedCandidate(
+                slot_id="core_functions", priority="must",
+                statement="Reserve a room in under a minute.",
+                inferred=False,
+                evidence=ExtractedQuote(
+                    message_id=str(client_ids[0]), quote="room booking")),),
+            updates=(), contradictions=(), clarifications=())
+        fake = FakeLLMClient()
+        fake.script(Purpose.EXTRACTION, LLMResult(
+            purpose=Purpose.EXTRACTION, model="claude-opus-5-5",
+            stop_reason="end_turn", parsed=answer,
+            input_tokens=120, output_tokens=30, latency_ms=5.0,
+            inference_geo=None))
+        monkeypatch.setattr(calls_module, "get_client", lambda: fake)
+
+        # every turn the handler loads, by the roles it holds
+        loaded: list[list[str]] = []
+        real_load_turn = turns_module.load_turn
+
+        def recording_load(*args: object, **kwargs: object) -> object:
+            """Load the turn for real and record what it held."""
+            turn_input = real_load_turn(*args, **kwargs)
+            loaded.append([message.role for message in turn_input.messages])
+            return turn_input
+
+        monkeypatch.setattr(turns_module, "load_turn", recording_load)
+
+        # the stall: the offer has run, the transaction is still open
+        offered = threading.Event()
+        worker_done = threading.Event()
+        real_offer = queue.offer
+
+        def stalling_offer(*args: object, **kwargs: object) -> uuid.UUID:
+            """Offer for real, then hold the runner until the worker is done."""
+            offered_id = real_offer(*args, **kwargs)
+            offered.set()
+            assert worker_done.wait(timeout=30.0), (
+                "the worker never finished draining")
+            return offered_id
+
+        monkeypatch.setattr(queue, "offer", stalling_offer)
+        _install_stream_client(monkeypatch, _ScriptedStreamClient())
+        terminals: list[tuple[str, object]] = []
+        runner = threading.Thread(
+            target=turns_module.run_turn_reply,
+            kwargs={
+                "organisation_id": world.organisation_id,
+                "project_id": world.project_id,
+                "session_id": session_id,
+                "turn": 1,
+                "prompt": "a prompt the test rendered",
+                "prompt_version": turns_module.INTERVIEW_REPLY_PROMPT_VERSION,
+                "targeted_slots": ("core_functions",),
+                "deadline_seconds": 10.0,
+                "sink": lambda item: terminals.append(item)
+                if item[0] != "token" else None,
+            },
+            daemon=True)
+        runner.start()
+        try:
+            assert offered.wait(timeout=30.0), (
+                "the runner never reached the job's offer")
+
+            # --- a reader of its own, while the transaction is open
+            with database.SessionLocal() as reader:
+                jobs = reader.scalars(select(Job.id).where(
+                    Job.job_key == key)).all()
+                replies = reader.scalars(select(Message.id).where(
+                    Message.session_id == session_id,
+                    Message.turn == 1,
+                    Message.role == "assistant")).all()
+            assert len(jobs) == len(replies), (
+                "before the commit a reader sees one row without the"
+                f" other: jobs={len(jobs)} replies={len(replies)}")
+
+            # --- the worker drains the queue in the gap
+            drained: object
+            try:
+                drained = queue.drain_once(
+                    "extract.turn", holder="wo14-followup-race")
+            except OperationalError as error:
+                drained = error
+            if the_bootstrap.IS_POSTGRES:
+                assert drained == queue.DrainResult(
+                    claimed=0, succeeded=0, retried=0, dead=0), drained
+            else:
+                assert isinstance(drained, OperationalError), drained
+                assert "database is locked" in str(drained), drained
+            assert loaded == [], (
+                "a handler ran and read the turn before the reply was"
+                f" committed: {loaded}")
+        finally:
+            worker_done.set()
+            runner.join(timeout=30.0)
+
+        # --- the commit landed: both rows, and the handler reads both
+        assert [kind for kind, _ in terminals] == ["result"], terminals
+        assert [job.job_key for job in _job_rows(world)] == [key]
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client"), (1, "assistant")]
+        result = queue.drain_once(
+            "extract.turn", holder="wo14-followup-after")
+        assert result == queue.DrainResult(
+            claimed=1, succeeded=1, retried=0, dead=0), result
+        assert loaded == [["client", "assistant"]], (
+            "the handler must read the turn with its assistant message")
+        from app.models import Requirement
+        assert len(_rows(world, Requirement)) == 1
+
+
+def test_followup_one_write_the_reply_already_stored_refuses_both(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Goal 1, proof (b): a refused reply stores no job either.
+
+    The schema's own rule refuses the assistant row — one message per
+    role per turn — because this turn already holds a reply: the shape
+    of a turn run twice, as a retry after a commit whose answer never
+    reached the client would be. The refusal is the whole write's: no
+    second reply, and no job. Before the follow-up the job was committed
+    first, so the refused turn still gained one — a job queued against a
+    reply the database had just refused. The next turn is a clean new
+    turn.
+    """
+    import app.interview.turns as turns_module
+
+    with _interview_world(tmp_path) as world:
+        session_id = _seed_session(world)
+        _seed_turn(world, session_id, 1, client_text=_CLIENT_WORDS,
+                   assistant_text="An earlier reply.")
+        _install_stream_client(monkeypatch, _ScriptedStreamClient())
+        terminals: list[tuple[str, object]] = []
+        turns_module.run_turn_reply(
+            organisation_id=world.organisation_id,
+            project_id=world.project_id,
+            session_id=session_id, turn=1,
+            prompt="a prompt the test rendered",
+            prompt_version=turns_module.INTERVIEW_REPLY_PROMPT_VERSION,
+            targeted_slots=("core_functions",), deadline_seconds=10.0,
+            sink=lambda item: terminals.append(item)
+            if item[0] != "token" else None)
+
+        assert [kind for kind, _ in terminals] == ["error"], terminals
+        assert isinstance(terminals[0][1], turns_module.TurnPersistenceError)
+        assert [(m.turn, m.role, m.text) for m in _messages_of(world)] == [
+            (1, "client", _CLIENT_WORDS), (1, "assistant", "An earlier reply.")]
+        assert _job_rows(world) == [], (
+            "a job was offered for a reply the database refused")
+
+        # --- proof (e): the next turn is a clean new turn
+        terminals.clear()
+        _seed_turn(world, session_id, 2, client_text="The next attempt.")
+        turns_module.run_turn_reply(
+            organisation_id=world.organisation_id,
+            project_id=world.project_id,
+            session_id=session_id, turn=2,
+            prompt="a prompt the test rendered",
+            prompt_version=turns_module.INTERVIEW_REPLY_PROMPT_VERSION,
+            targeted_slots=("core_functions",), deadline_seconds=10.0,
+            sink=lambda item: terminals.append(item)
+            if item[0] != "token" else None)
+        assert [kind for kind, _ in terminals] == ["result"], terminals
+        assert [(m.turn, m.role) for m in _messages_of(world)][-2:] == [
+            (2, "client"), (2, "assistant")]
+        assert [job.job_key for job in _job_rows(world)] == [
+            f"turn:{session_id}:2"]
+
+
+def test_followup_one_write_job_insert_refused_stores_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 1, proofs (c) and (e): the job's insert refused stores nothing.
+
+    The reply streams whole, its row is written inside the
+    transaction, and then the database refuses the job row's insert.
+    The refusal fails the whole transaction: the reply's row, already
+    written, is rolled back with it. The client is told
+    ``turn_persistence_failed``, not retryable, at once; the gate is
+    empty; nothing of the reply is stored. A retry is a clean new
+    turn.
+    """
+    client = _client()
+    with _interview_world(tmp_path) as world:
+        session_id, turn_path = _open_session_for_turns(client, world)
+        _install_stream_client(monkeypatch, _ScriptedStreamClient())
+
+        caplog.clear()
+        with _refuse_job_inserts(), _statement_log() as executed:
+            events, waited = _post_turn(
+                client, turn_path, world, _CLIENT_WORDS)
+
+        # the reply's row was written for real, inside the transaction,
+        # and the job's refused insert never ran
+        assert any(item.startswith("INSERT INTO messages")
+                   for item in executed), executed
+        assert not any(item.startswith("INSERT INTO jobs")
+                       for item in executed), executed
+        assert [name for name, _ in events] == [
+            "token", "token", "token", "error"], events
+        _one_terminal_error(events, waited)
+        assert [m.role for m in _messages_of(world)] == ["client"], (
+            "the refused turn left an assistant message")
+        assert _job_rows(world) == []
+        _assert_gate_empty()
+        _persistence_failure_record(
+            caplog, session_id=uuid.UUID(session_id), turn=1)
+
+        # --- proof (e): a retry after it is a clean new turn
+        events, _ = _post_turn(client, turn_path, world, "A second attempt.")
+        assert events[-1][0] == "message.end", events
+        assert json.loads(events[-1][1])["turn"] == 2
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client"), (2, "client"), (2, "assistant")]
+        assert [job.job_key for job in _job_rows(world)] == [
+            f"turn:{session_id}:2"]
+        _assert_gate_empty()
+
+
+def test_followup_one_write_commit_failing_stores_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 1, proofs (d) and (e): a failing commit stores nothing of either.
+
+    Both rows are written inside the transaction and the commit itself
+    fails — on PostgreSQL because the connection is lost, on SQLite
+    because a reader holds the file. The database keeps neither row: a
+    commit that did not land is a turn that did not happen. The client
+    is told ``turn_persistence_failed``, not retryable, at once; the gate
+    is empty; and a retry is a clean new turn on the same pool.
+    """
+    client = _client()
+    with _interview_world(tmp_path) as world, _sqlite_busy_timeout(200):
+        session_id, turn_path = _open_session_for_turns(client, world)
+        _install_stream_client(monkeypatch, _ScriptedStreamClient())
+
+        caplog.clear()
+        with _failing_first_commit(), _statement_log() as executed:
+            events, waited = _post_turn(
+                client, turn_path, world, _CLIENT_WORDS)
+
+        # both rows were written for real before the commit failed
+        assert any(item.startswith("INSERT INTO messages")
+                   for item in executed), executed
+        assert any(item.startswith("INSERT INTO jobs")
+                   for item in executed), executed
+        _one_terminal_error(events, waited)
+        assert [m.role for m in _messages_of(world)] == ["client"], (
+            "a commit that failed left the assistant message")
+        assert _job_rows(world) == [], (
+            "a commit that failed left the job")
+        _assert_gate_empty()
+        _persistence_failure_record(
+            caplog, session_id=uuid.UUID(session_id), turn=1)
+
+        # --- proof (e): a retry after it is a clean new turn
+        events, _ = _post_turn(client, turn_path, world, "A second attempt.")
+        assert events[-1][0] == "message.end", events
+        assert json.loads(events[-1][1])["turn"] == 2
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client"), (2, "client"), (2, "assistant")]
+        assert [job.job_key for job in _job_rows(world)] == [
+            f"turn:{session_id}:2"]
+        _assert_gate_empty()
+
+
+def test_followup_one_write_no_transaction_around_the_model_call() -> None:
+    """Goal 1: the write's transaction opens after the stream, never around it.
+
+    A source-level proof over the turn engine, the way WO-13's AC-7
+    proves the handler: the streamed call sits inside no ``with`` block,
+    so no session can be open around it, and the runner's offer always
+    hands over a session — an offer that opened one of its own inside the
+    reply's transaction would lock the two against each other on SQLite.
+    """
+    import ast
+
+    path = BACKEND / "app" / "interview" / "turns.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    parents: dict[int, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[id(child)] = parent
+
+    streamed = 0
+    offered = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id == "stream_call":
+            streamed += 1
+            walker: ast.AST | None = parents.get(id(node))
+            while walker is not None:
+                assert not isinstance(walker, ast.With), (
+                    "the streamed call sits inside a `with` block: a"
+                    " transaction could be open while the provider streams")
+                walker = parents.get(id(walker))
+        if (isinstance(node.func, ast.Attribute)
+                and node.func.attr == "offer"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "queue"):
+            offered += 1
+            assert any(keyword.arg == "session"
+                       for keyword in node.keywords), (
+                "the runner offered a job without joining its transaction")
+
+    assert streamed == 1, "the engine no longer makes one streamed call"
+    assert offered == 1, "the engine no longer offers its job through the queue"
+
+
+
+
+def test_ac_7_process_death_between_message_and_job(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AC-7 with attack 4: a death that would have fallen between the writes.
+
+    S1 offered and committed the extraction job before it stored the
+    assistant message, so a failure between the two writes — a dead
+    queue, a deploy restart — left one row without the other, and a
+    missing job was repaired by re-offering the same idempotent key. The
+    two rows are now one transaction and there is no "between": a
+    failure anywhere inside it leaves neither. Here the process dies
+    inside the offer, before the job's insert, while the assistant row
+    is already written inside the transaction — that row is rolled back
+    with the job that never was — and exactly one terminal event reaches
+    the sink, the non-retryable persistence error: the client is
+    answered, not left heartbeating. Nothing is left to repair, and the
+    next turn is a clean new turn.
+    """
+    import app.interview.turns as turns_module
+    from app.jobs import queue
+
+    with _interview_world(tmp_path) as world:
+        project = world.project_id
+        session_id = _seed_session(world)
+        # a stored client message for turn 1, as the route would leave it
+        _seed_turn(world, session_id, 1, client_text=_CLIENT_WORDS)
+
         def explode(**kwargs: object) -> uuid.UUID:
-            """The process died right after the message committed."""
+            """The process died inside the offer, before the job's insert."""
             raise RuntimeError("process died before the offer")
 
         monkeypatch.setattr(queue, "offer", explode)
         _install_stream_client(monkeypatch, _ScriptedStreamClient())
-        import app.interview.turns as turns_module
         terminals: list[tuple[str, object]] = []
 
+        with _statement_log() as executed:
+            turns_module.run_turn_reply(
+                organisation_id=world.organisation_id,
+                project_id=project,
+                session_id=session_id,
+                turn=1,
+                prompt="a prompt the test rendered",
+                prompt_version=(
+                    turns_module.INTERVIEW_REPLY_PROMPT_VERSION),
+                targeted_slots=("core_functions",),
+                deadline_seconds=10.0,
+                sink=lambda item: terminals.append(item)
+                if item[0] != "token" else None)
+        monkeypatch.undo()
+
+        # the reply's row was written inside the transaction, and the
+        # death inside the offer rolled it back with the job: neither is
+        # stored, and exactly one terminal event — the non-retryable
+        # persistence error — reached the sink
+        assert any(item.startswith("INSERT INTO messages")
+                   for item in executed), executed
+        assert not any(item.startswith("INSERT INTO jobs")
+                       for item in executed), executed
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client")], "the reply outlived the death inside the offer"
+        assert _job_rows(world) == []
+        assert [kind for kind, _ in terminals] == ["error"], terminals
+        assert isinstance(
+            terminals[0][1], turns_module.TurnPersistenceError)
+
+        # nothing is left to repair: the next turn is a clean new turn,
+        # its reply and its job stored together
+        terminals.clear()
+        _seed_turn(world, session_id, 2, client_text="The next attempt.")
+        _install_stream_client(monkeypatch, _ScriptedStreamClient())
         turns_module.run_turn_reply(
             organisation_id=world.organisation_id,
             project_id=project,
-            session_id=uuid.UUID(session_id),
-            turn=1,
+            session_id=session_id,
+            turn=2,
             prompt="a prompt the test rendered",
             prompt_version=(
                 turns_module.INTERVIEW_REPLY_PROMPT_VERSION),
@@ -2069,62 +2890,32 @@ def test_ac_7_process_death_between_message_and_job(
             deadline_seconds=10.0,
             sink=lambda item: terminals.append(item)
             if item[0] != "token" else None)
-        monkeypatch.undo()
-
-        # the offer failed, the store still ran (the transcript is
-        # true whatever the queue did), and exactly one terminal event
-        # — the non-retryable persistence error — reached the sink
-        stored = _messages_of(world)
-        assert [(m.turn, m.role) for m in stored] == [
-            (1, "client"), (1, "assistant")], stored
-        assert _job_rows(world) == []
-        assert [kind for kind, _ in terminals] == ["error"], terminals
-        assert isinstance(
-            terminals[0][1], turns_module.TurnPersistenceError)
-
-        # the recovery: re-offering the same key is one job
-        from app.jobs.handlers.extract_turn import EXTRACT_TURN_KIND
-
-        queue.offer(
-            kind=EXTRACT_TURN_KIND,
-            job_key=f"turn:{session_id}:1",
-            organisation_id=world.organisation_id,
-            project_id=project,
-            payload={"session_id": session_id, "turn": 1})
-        queue.offer(
-            kind=EXTRACT_TURN_KIND,
-            job_key=f"turn:{session_id}:1",
-            organisation_id=world.organisation_id,
-            project_id=project,
-            payload={"session_id": session_id, "turn": 1})
-        assert len(_job_rows(world)) == 1
+        assert [kind for kind, _ in terminals] == ["result"], terminals
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client"), (2, "client"), (2, "assistant")]
+        assert [job.job_key for job in _job_rows(world)] == [
+            f"turn:{session_id}:2"]
 
 
 def test_ac_7_post_stream_write_failures_answer_at_once(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Finding 1: a failure after the stream never leaves the client waiting.
 
-    The reply streams whole and then a write after it fails — first
-    the job offer, then the assistant store. Each time the client is
-    answered at once with the non-retryable persistence error, never
-    held to the deadline and told to retry a reply that completed:
-    the offer failure still stores the message (and reports the
-    failure), the store failure still offers the job (the client's
-    words are committed, so the extraction survives), and neither
+    The reply streams whole and then the write after it fails — first
+    inside the job's offer, then inside the assistant store. Each time
+    the client is answered at once with the non-retryable persistence
+    error, never held to the deadline and told to retry a reply that
+    completed. And each failure is the whole write's: before the
+    follow-up the offer's failure left the assistant message and the
+    store's left the job, one row without the other; the two rows are
+    one transaction now, so either failure leaves neither. Neither
     leaves a thread the reader cannot hear.
     """
     from app.jobs import queue
 
     client = _client()
     with _interview_world(tmp_path) as world:
-        project = world.project_id
-        started = client.post(
-            f"/api/v1/projects/{project}/sessions",
-            headers=_auth(world.client_user_id))
-        assert started.status_code == 201, started.text
-        session_id = started.json()["id"]
-        turn_path = f"/api/v1/projects/{project}/session/turns"
-        headers = _auth(world.client_user_id)
+        _session_id, turn_path = _open_session_for_turns(client, world)
 
         # --- the offer fails after a whole streamed reply -----------
         def explode_offer(**kwargs: object) -> uuid.UUID:
@@ -2133,72 +2924,35 @@ def test_ac_7_post_stream_write_failures_answer_at_once(
 
         monkeypatch.setattr(queue, "offer", explode_offer)
         _install_stream_client(monkeypatch, _ScriptedStreamClient())
-        began = time.monotonic()
-        with _app_settings(
-                interview_turn_timeout_seconds=5.0,
-                interview_heartbeat_seconds=5.0,
-                interview_turn_rate_limit=50,
-        ):
-            status, _, sse = _sse_body(
-                client, turn_path, json_body={"text": _CLIENT_WORDS},
-                headers=headers)
-        waited = time.monotonic() - began
-        assert status == 200, sse
-        events, _ = _parse_sse(sse)
-        names = [name for name, _ in events]
-        assert names[-1] == "error", names
-        assert names.count("error") == 1, names
-        failure = json.loads(events[-1][1])
-        assert failure["code"] == "turn_persistence_failed", failure
-        assert failure["retryable"] is False, failure
-        assert waited < 2.0, (
-            f"the client waited {waited:.1f}s for a post-stream"
-            " failure — it must be answered at once, not at the"
-            " deadline")
+        events, waited = _post_turn(client, turn_path, world, _CLIENT_WORDS)
+        _one_terminal_error(events, waited)
         monkeypatch.undo()
 
-        # the transcript kept the reply; the job is simply missing
-        stored = _messages_of(world)
-        assert [(m.turn, m.role) for m in stored] == [
-            (1, "client"), (1, "assistant")], stored
-        assert _job_rows(world) == []
+        # nothing of the reply is stored: the transcript keeps the
+        # client's words alone, and the job went with the message
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client")], "the offer's failure left the assistant message"
+        assert _job_rows(world) == [], "the offer's failure left nothing to store"
 
         # --- the store fails after a whole streamed reply -----------
         import app.interview.turns as turns_module
 
-        def explode_store(**kwargs: object) -> uuid.UUID:
+        def explode_store(*args: object, **kwargs: object) -> uuid.UUID:
             """The database refused the assistant row."""
             raise RuntimeError("store down")
 
         monkeypatch.setattr(
             turns_module, "_store_assistant_reply", explode_store)
         _install_stream_client(monkeypatch, _ScriptedStreamClient())
-        began = time.monotonic()
-        with _app_settings(
-                interview_turn_timeout_seconds=5.0,
-                interview_heartbeat_seconds=5.0,
-                interview_turn_rate_limit=50,
-        ):
-            status, _, sse = _sse_body(
-                client, turn_path,
-                json_body={"text": "A second attempt."},
-                headers=headers)
-        waited = time.monotonic() - began
-        assert status == 200, sse
-        events, _ = _parse_sse(sse)
-        failure = json.loads(events[-1][1])
-        assert failure["code"] == "turn_persistence_failed", failure
-        assert failure["retryable"] is False, failure
-        assert waited < 2.0, waited
+        events, waited = _post_turn(
+            client, turn_path, world, "A second attempt.")
+        _one_terminal_error(events, waited)
 
-        # no assistant row; the job exists — the client's words are
-        # the extraction's source, and they were committed first
-        stored = _messages_of(world)
-        assert [(m.turn, m.role) for m in stored] == [
-            (1, "client"), (1, "assistant"), (2, "client")], stored
-        jobs = _job_rows(world)
-        assert [job.job_key for job in jobs] == [
-            f"turn:{session_id}:2"], [job.job_key for job in jobs]
+        # no assistant row and no job: the store's failure took the job
+        # with it
+        assert [(m.turn, m.role) for m in _messages_of(world)] == [
+            (1, "client"), (2, "client")], "the store's failure left a reply"
+        assert _job_rows(world) == [], "the store's failure left the job"
 
 
 def test_ac_7_dead_runner_reported_at_the_deadline(
@@ -2448,6 +3202,792 @@ def test_ac_7_budget_exhausted_before_the_first_byte(
         assert gate_in_flight() == 0
 
         _ = Decimal  # (kept import honest; no arithmetic needed)
+
+
+# ----------------------------------------------------------------------
+# The follow-up to S1, goal 2: every refusal of the door is logged and named
+# ----------------------------------------------------------------------
+
+
+def _one_runner_record(
+        caplog: pytest.LogCaptureFixture, *, level: int,
+        session_id: uuid.UUID, turn: int, error_class: str,
+        place: tuple[str, str] | None = None,
+) -> logging.LogRecord:
+    """Return the one record the turn runner wrote for one failed call.
+
+    Exactly one record at *level* exists in the whole capture and it is
+    the runner's. Its message carries the error's class, the session id
+    and the turn; its arguments are those alone, so nothing else — an
+    exception object, a message, a token count — travels to a handler;
+    and it carries no exception information, so a formatter has nothing
+    to append: the line a production handler writes is the message.
+
+    Args:
+        caplog: The test's captured records.
+        level: The one level the record is written at.
+        session_id: The session the failed turn belongs to.
+        turn: The failed turn's number.
+        error_class: The name the record must carry after ``error=``.
+        place: For the untyped failure, the ``(file, function)`` of the
+            innermost frame of this application's code that the record
+            must name; ``None`` when the record carries no place.
+
+    Returns:
+        The one record.
+    """
+    from app.core.logging import JsonFormatter
+
+    records = [record for record in caplog.records
+               if record.levelno == level]
+    assert len(records) == 1, [
+        (record.name, record.getMessage()) for record in records]
+    record = records[0]
+    assert record.name == "app.interview.turns", record.name
+    message = record.getMessage() + " "
+    assert f"session_id={session_id} " in message, message
+    assert f"turn={turn} " in message, message
+    assert f"error={error_class}" in message, message
+    arguments = record.args if isinstance(record.args, tuple) else ()
+    if place is None:
+        assert arguments == (session_id, turn, error_class), arguments
+    else:
+        assert arguments[:3] == (session_id, turn, error_class), arguments
+        assert len(arguments) == 4, (
+            "the record does not say where the failure happened:"
+            f" {arguments}")
+        where = arguments[3]
+        file_name, function = place
+        assert re.fullmatch(
+            re.escape(file_name) + r":\d+ in " + re.escape(function),
+            str(where)), where
+
+    # nothing a formatter could append, and so the production line is
+    # the message alone: no traceback, and so no exception text
+    assert record.exc_info is None, record.exc_info
+    assert logging.Formatter().format(record) == record.getMessage()
+    line = json.loads(JsonFormatter().format(record))
+    assert "exception" not in line, line
+    assert line["level"] == logging.getLevelName(level)
+    assert line["message"] == record.getMessage()
+    return record
+
+
+def _refusal_event(events: list[tuple[str, str]]) -> dict[str, Any]:
+    """Assert the stream holds one error event and nothing else.
+
+    Args:
+        events: The turn's parsed events.
+
+    Returns:
+        The error event's payload, exactly the two fields a client reads.
+    """
+    assert [name for name, _ in events] == ["error"], events
+    failure = json.loads(events[0][1])
+    assert sorted(failure) == ["code", "retryable"], failure
+    return failure
+
+
+def _nothing_sent_or_stored(
+        world: _World, stub: _ScriptedStreamClient | None = None) -> None:
+    """Assert the refusal sent nothing and stored nothing of a reply.
+
+    Args:
+        world: The world whose turn was refused.
+        stub: The scripted provider, when one is installed: it must have
+            seen no call. A configuration refusal never gets as far as
+            asking for a client, so that test installs none.
+    """
+    from app.models import AICall
+
+    assert stub is None or stub.calls == [], (
+        "a refused turn still reached the provider")
+    assert [m.role for m in _messages_of(world)] == ["client"], (
+        "a refused turn stored an assistant message")
+    assert _job_rows(world) == [], "a refused turn offered a job"
+    assert _rows(world, AICall) == [], (
+        "a refusal before the provider left a ledger row")
+    _assert_gate_empty()
+
+
+@pytest.mark.parametrize(
+    "misconfiguration",
+    ["an unknown provider", "a missing key", "a blank key"])
+def test_followup_door_refusal_configuration_error_is_logged_and_named(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture, misconfiguration: str) -> None:
+    """Goal 2: a configuration error is logged once and carries its own code.
+
+    The door cannot be used as configured, so no request is ever sent.
+    Before the follow-up the client was told ``provider_error`` — a
+    provider that was never called — and the log held nothing: every
+    turn of a misdeployment failed with clean logs. Now the one WARNING
+    record carries the error's class, the session id and the turn and
+    nothing else, and the client reads ``model_not_configured``, which
+    waiting cannot repair.
+    """
+    overrides: dict[str, object] = {
+        "an unknown provider": {"LLM_PROVIDER": "no-such-provider"},
+        "a missing key": {"LLM_PROVIDER": "anthropic",
+                          "ANTHROPIC_API_KEY": None},
+        "a blank key": {"LLM_PROVIDER": "anthropic",
+                        "ANTHROPIC_API_KEY": "   "},
+    }[misconfiguration]
+
+    client = _client()
+    with _interview_world(tmp_path) as world, \
+            _app_settings(**overrides), _llm_client_reset():
+        session_id, turn_path = _open_session_for_turns(client, world)
+        # no scripted provider: the door resolves its own client, and
+        # that resolution is what refuses, before any call is made
+        import app.llm.streaming as streaming_module
+        from app.llm.registry import get_client
+        monkeypatch.setattr(streaming_module, "get_client", get_client)
+
+        caplog.clear()
+        events, _ = _post_turn(client, turn_path, world, _CLIENT_WORDS)
+
+        assert _refusal_event(events) == {
+            "code": "model_not_configured", "retryable": False}
+        _nothing_sent_or_stored(world)
+        record = _one_runner_record(
+            caplog, level=logging.WARNING,
+            session_id=uuid.UUID(session_id), turn=1,
+            error_class="LLMConfigurationError")
+        for text in ("unknown llm provider", "PORTAL_ANTHROPIC_API_KEY",
+                     _CLIENT_WORDS):
+            assert text not in record.getMessage()
+
+
+def test_followup_door_refusal_exhausted_budget_is_logged(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 2: an exhausted budget is logged once, before anything is sent.
+
+    The organisation's own token budget is zero, so the door's budget
+    check refuses the turn before the first byte — no patching, the
+    check's real arithmetic. The client's code and flag are the ones it
+    already saw; what changes is the log: one WARNING record with the
+    class and the ids alone, where before there was none.
+    """
+    from sqlalchemy import update
+
+    from app.core import database
+    from app.models import Organisation
+
+    client = _client()
+    with _interview_world(tmp_path) as world:
+        with database.SessionLocal() as service:
+            service.execute(update(Organisation).where(
+                Organisation.id == world.organisation_id).values(
+                monthly_token_budget=0))
+            service.commit()
+        session_id, turn_path = _open_session_for_turns(client, world)
+        stub = _ScriptedStreamClient()
+        _install_stream_client(monkeypatch, stub)
+
+        caplog.clear()
+        events, _ = _post_turn(client, turn_path, world, _CLIENT_WORDS)
+
+        assert _refusal_event(events) == {
+            "code": "budget_exhausted", "retryable": False}
+        _nothing_sent_or_stored(world, stub)
+        record = _one_runner_record(
+            caplog, level=logging.WARNING,
+            session_id=uuid.UUID(session_id), turn=1,
+            error_class="LLMBudgetExhaustedError")
+        # the error's own message names the budget and the organisation;
+        # neither reaches the line
+        assert "reached its monthly token budget" not in record.getMessage()
+        assert str(world.organisation_id) not in record.getMessage()
+
+
+def test_followup_door_refusal_gate_without_a_seat_is_logged(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 2: a gate that offered no seat is logged once.
+
+    The process gate's one seat is held for the whole turn by a caller
+    of its own, so the streamed call waits its budget and is refused
+    typed. The client's code and flag are the ones it already saw; the
+    log gains the one WARNING record it lacked.
+    """
+    import threading as threading_module
+
+    from app.llm import calls as calls_module
+    from app.llm.calls import gate_in_flight, reset_gate
+    from app.llm.gate import CallGate
+    from app.llm.purposes import Purpose
+
+    client = _client()
+    with _interview_world(tmp_path) as world:
+        session_id, turn_path = _open_session_for_turns(client, world)
+        stub = _ScriptedStreamClient()
+        _install_stream_client(monkeypatch, stub)
+
+        with _app_settings(
+                llm_gate_max_in_flight=1,
+                llm_gate_reserved_interactive=0,
+                llm_gate_wait_seconds=0.2):
+            reset_gate()
+            try:
+                gate = CallGate(
+                    max_in_flight=1, reserved_interactive=0,
+                    wait_seconds=0.2)
+                monkeypatch.setattr(calls_module, "_gate", lambda: gate)
+                holding = threading_module.Event()
+                release = threading_module.Event()
+
+                def hold_the_seat() -> None:
+                    """Occupy the gate's one seat until released."""
+                    with gate.slot(Purpose.EXTRACTION):
+                        holding.set()
+                        release.wait(timeout=15)
+
+                holder = threading_module.Thread(target=hold_the_seat)
+                holder.start()
+                assert holding.wait(timeout=5)
+
+                caplog.clear()
+                events, _ = _post_turn(
+                    client, turn_path, world, _CLIENT_WORDS)
+                failure = _refusal_event(events)
+                assert failure["code"] == "gate_timeout"
+                assert failure["retryable"] is True
+                assert gate_in_flight() == 1, (
+                    "the refused call took a seat, or released the holder's")
+                release.set()
+                holder.join(timeout=5)
+            finally:
+                reset_gate()
+        _nothing_sent_or_stored(world, stub)
+        record = _one_runner_record(
+            caplog, level=logging.WARNING,
+            session_id=uuid.UUID(session_id), turn=1,
+            error_class="LLMGateTimeoutError")
+        # the error's own message says how long the gate was waited; the
+        # line carries the class alone
+        assert "could not offer a seat" not in record.getMessage()
+
+
+def test_followup_door_refusal_untyped_llm_error_does_not_name_the_provider(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 2: a plain ``LLMError`` carries a code that names no provider.
+
+    The budget check can refuse with the base class — when it cannot
+    read the ledger, it raises a plain ``LLMError`` rather than claim a
+    budget was reached. That is not a provider's failure, and before
+    the follow-up the client was told ``provider_error`` all the same.
+    The code is now ``model_call_failed``, not retryable, and the runner
+    writes its one WARNING record with the class and the ids.
+    """
+    import app.llm.calls as calls_module
+    from app.llm.client import LLMError
+
+    client = _client()
+    with _interview_world(tmp_path) as world:
+        session_id, turn_path = _open_session_for_turns(client, world)
+        stub = _ScriptedStreamClient()
+        _install_stream_client(monkeypatch, stub)
+
+        def unreadable(*args: object, **kwargs: object) -> None:
+            """Refuse the way an unreadable ledger does: the base class."""
+            raise LLMError(
+                "the monthly budget check could not read the ledger"
+                " (OperationalError): no call is made on an unread budget")
+
+        monkeypatch.setattr(calls_module, "_check_budget", unreadable)
+
+        caplog.clear()
+        events, _ = _post_turn(client, turn_path, world, _CLIENT_WORDS)
+
+        assert _refusal_event(events) == {
+            "code": "model_call_failed", "retryable": False}
+        _nothing_sent_or_stored(world, stub)
+        record = _one_runner_record(
+            caplog, level=logging.WARNING,
+            session_id=uuid.UUID(session_id), turn=1, error_class="LLMError")
+        assert "could not read the ledger" not in record.getMessage()
+
+
+def test_followup_untyped_failure_is_logged_with_its_place(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 2: the untyped failure's one ERROR record says where it happened.
+
+    The door call raises something no typed outcome names. The client is
+    answered at once with ``turn_failed``, not retryable — as before —
+    and the log's one ERROR record carries the class, the session id,
+    the turn, and now the place: the file and function of the innermost
+    frame of this application's code, here the streamed door itself,
+    because the failure was raised in a stand-in for the provider. The
+    exception's message never reaches the line.
+    """
+    class _UntypedStream:
+        """A provider whose stream raises an unmapped exception."""
+
+        def complete(self, purpose: object, rendered_input: str) -> object:
+            """Never reached: the streamed reply does not buffer."""
+            raise AssertionError("the streamed reply called complete()")
+
+        def stream(self, purpose: object, rendered_input: str, *,
+                   on_text: object) -> object:
+            """Raise before anything is yielded."""
+            raise RuntimeError("an unmapped provider-SDK exception")
+
+    import app.llm.streaming as streaming_module
+
+    client = _client()
+    with _interview_world(tmp_path) as world:
+        session_id, turn_path = _open_session_for_turns(client, world)
+        monkeypatch.setattr(
+            streaming_module, "get_client", lambda: _UntypedStream())
+
+        caplog.clear()
+        events, waited = _post_turn(
+            client, turn_path, world, _CLIENT_WORDS)
+
+        assert _refusal_event(events) == {
+            "code": "turn_failed", "retryable": False}
+        assert waited < 2.0, waited
+        assert [m.role for m in _messages_of(world)] == ["client"]
+        assert _job_rows(world) == []
+        _assert_gate_empty()
+        record = _one_runner_record(
+            caplog, level=logging.ERROR,
+            session_id=uuid.UUID(session_id), turn=1,
+            error_class="RuntimeError",
+            place=("app/llm/streaming.py", "stream_call"))
+        assert "unmapped provider-SDK exception" not in record.getMessage()
+
+
+def test_followup_untyped_failure_names_the_innermost_application_frame(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """Goal 2: the place is the innermost frame of this application's code.
+
+    The failure is raised under the real provider client, through frames
+    that are not the application's — the shape an SDK exception the
+    mapping does not name takes, with the library's own frames between
+    the client and the raise. The record names the provider client's own
+    ``stream``: the last frame of this application's code on the stack,
+    not the frame the exception was raised in.
+    """
+    from types import SimpleNamespace
+
+    from app.llm.providers.anthropic_client import AnthropicLLMClient
+
+    def raised_below_the_client() -> None:
+        """Raise from a frame that is not the application's."""
+        raise RuntimeError("provider text that no log line may carry")
+
+    class _RaisingMessages:
+        """The SDK's ``messages`` resource, raising an unmapped exception."""
+
+        def stream(self, **request: object) -> object:
+            """Enter the provider's stream, and fail unmapped."""
+            return raised_below_the_client()
+
+    import app.llm.streaming as streaming_module
+
+    provider = AnthropicLLMClient(
+        sdk_client=SimpleNamespace(messages=_RaisingMessages()))  # type: ignore[arg-type]
+    client = _client()
+    with _interview_world(tmp_path) as world:
+        session_id, turn_path = _open_session_for_turns(client, world)
+        monkeypatch.setattr(
+            streaming_module, "get_client", lambda: provider)
+
+        caplog.clear()
+        events, _ = _post_turn(client, turn_path, world, _CLIENT_WORDS)
+
+        assert _refusal_event(events) == {
+            "code": "turn_failed", "retryable": False}
+        record = _one_runner_record(
+            caplog, level=logging.ERROR,
+            session_id=uuid.UUID(session_id), turn=1,
+            error_class="RuntimeError",
+            place=("app/llm/providers/anthropic_client.py", "stream"))
+        assert "no log line may carry" not in record.getMessage()
+        # the frames under the provider client are not named
+        assert "test_wo14" not in record.getMessage()
+
+
+def test_followup_error_codes_the_whole_set() -> None:
+    """Goal 2: the codes and flags a client can read, pinned whole.
+
+    WO-15's interview screen builds on this set, so every failure class
+    has one row here, a class added later without one fails this test
+    instead of falling silently to the default, and only a provider's
+    own failure carries a code that names the provider.
+    """
+    from app.api.v1.sessions import _error_frame
+    from app.interview.turns import TurnPersistenceError, TurnUnexpectedError
+    from app.llm.client import (
+        LLMBudgetExhaustedError,
+        LLMConfigurationError,
+        LLMConnectionError,
+        LLMError,
+        LLMGateTimeoutError,
+        LLMIncompleteTurnError,
+        LLMMalformedOutputError,
+        LLMProviderError,
+        LLMRefusalError,
+        LLMSpendLimitError,
+        LLMTruncationError,
+        LLMTurnTimeoutError,
+    )
+
+    http = "the provider refused the call"
+    expected: list[tuple[LLMError | TurnPersistenceError
+                         | TurnUnexpectedError, str, bool]] = [
+        (LLMConfigurationError("misconfigured"), "model_not_configured", False),
+        (LLMRefusalError("refused"), "model_refused", False),
+        (LLMTruncationError("cut"), "model_truncated", False),
+        (LLMTurnTimeoutError("late"), "turn_timeout", True),
+        (LLMGateTimeoutError("no seat"), "gate_timeout", True),
+        (LLMBudgetExhaustedError("spent"), "budget_exhausted", False),
+        (LLMSpendLimitError(http, status_code=429, error_class="E"),
+         "spend_limit", False),
+        # the spend cap is a provider error by inheritance; its own row
+        # stands only because the table reads it first
+        (LLMProviderError(http, status_code=500, error_class="E"),
+         "provider_error", False),
+        (LLMConnectionError(http, error_class="E"),
+         "provider_unreachable", True),
+        (LLMIncompleteTurnError("no content"), "incomplete_reply", False),
+        # the streamed door never raises a malformed-output error — it
+        # refuses a structured purpose before any call — but the frame's
+        # answer for one is still the default that names no provider
+        (LLMMalformedOutputError("malformed"), "model_call_failed", False),
+        (LLMError("none of the mapped classes"), "model_call_failed", False),
+        (TurnPersistenceError("not stored"), "turn_persistence_failed", False),
+        (TurnUnexpectedError("untyped"), "turn_failed", False),
+    ]
+    for error, code, retryable in expected:
+        name, data = _parse_sse(_error_frame(error))[0][0]
+        assert name == "error"
+        assert json.loads(data) == {"code": code, "retryable": retryable}, (
+            type(error).__name__, data)
+
+    # every typed failure has its row: a class the door can raise that
+    # this table does not name would fall to the default unread
+    def subclasses(base: type[LLMError]) -> set[type[LLMError]]:
+        """Return *base* with every class below it."""
+        found = {base}
+        for child in base.__subclasses__():
+            found |= subclasses(child)
+        return found
+
+    named = {type(error) for error, _, _ in expected}
+    assert subclasses(LLMError) <= named, (
+        subclasses(LLMError) - named)
+
+    # a code names the provider only for a provider's own failure
+    for error, code, _retryable in expected:
+        if "provider" in code:
+            assert isinstance(error, (LLMProviderError, LLMConnectionError)), (
+                f"{code} is given to {type(error).__name__}")
+
+    # the reader's own net, the one error the route frames itself
+    assert json.loads(_parse_sse(_error_frame(LLMTurnTimeoutError(
+        "the streamed reply outlived the turn's deadline")))[0][0][1]) == {
+        "code": "turn_timeout", "retryable": True}
+
+
+
+
+# ----------------------------------------------------------------------
+# The follow-up to S1, goal 3: the provider's streamed failure mapping proven
+# ----------------------------------------------------------------------
+
+# What the scripted provider says inside each failure — text that a log
+# line must never carry.
+_STREAM_PROVIDER_TEXTS: dict[str, str] = {
+    "connect": "connection refused by the test transport",
+    "rate_limit": "Number of requests has exceeded the limit",
+    "unavailable": "The service is temporarily unavailable",
+    "spend_limit": "You have reached your API usage limits",
+    "error_event": "Overloaded",
+}
+
+
+def _stream_frame(name: str, data: dict[str, Any]) -> bytes:
+    """Return one server-sent event in the documented frame shape.
+
+    Args:
+        name: The event's name.
+        data: The event's JSON payload.
+
+    Returns:
+        The frame's bytes.
+    """
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+def _stream_message_start() -> bytes:
+    """Return the ``message_start`` event every stream opens with."""
+    return _stream_frame("message_start", {
+        "type": "message_start",
+        "message": {
+            "id": "msg_wo14_followup", "type": "message",
+            "role": "assistant", "model": "claude-opus-5-5",
+            "content": [], "stop_reason": None,
+            "stop_sequence": None, "stop_details": None,
+            "usage": {"input_tokens": 25, "output_tokens": 1,
+                      "inference_geo": "us"},
+        },
+    })
+
+
+def _stream_text(*pieces: str) -> bytes:
+    """Return a text block's start and its deltas.
+
+    Args:
+        *pieces: The text pieces the provider streams.
+
+    Returns:
+        The frames' bytes.
+    """
+    frames = [_stream_frame("content_block_start", {
+        "type": "content_block_start", "index": 0,
+        "content_block": {"type": "text", "text": ""}})]
+    for piece in pieces:
+        frames.append(_stream_frame("content_block_delta", {
+            "type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": piece}}))
+    return b"".join(frames)
+
+
+def _stream_error_event() -> bytes:
+    """Return the ``error`` event a stream fails with, in the documented shape."""
+    return _stream_frame("error", {
+        "type": "error",
+        "error": {"type": "overloaded_error",
+                  "message": _STREAM_PROVIDER_TEXTS["error_event"]},
+    })
+
+
+def _stream_failure_answer(
+        shape: str, request: object) -> object:
+    """Answer one request the way the provider fails in *shape*.
+
+    Args:
+        shape: Which failure the transport answers with.
+        request: The request the SDK built.
+
+    Returns:
+        The response, or nothing: two shapes raise instead.
+
+    Raises:
+        httpx2.ConnectError: For the connection failure, before any
+            response exists.
+    """
+    import httpx2
+
+    assert isinstance(request, httpx2.Request)
+    stream_headers = {"content-type": "text/event-stream"}
+
+    def error_body(message: str, error_type: str,
+                   details: dict[str, str] | None = None) -> dict[str, Any]:
+        """Return the provider's documented error shape."""
+        error: dict[str, Any] = {"type": error_type, "message": message}
+        if details is not None:
+            error["details"] = details
+        return {"type": "error", "error": error,
+                "request_id": "req_wo14_followup"}
+
+    if shape == "connect-error":
+        raise httpx2.ConnectError(
+            _STREAM_PROVIDER_TEXTS["connect"], request=request)
+    if shape == "rate-limit":
+        return httpx2.Response(429, request=request, json=error_body(
+            _STREAM_PROVIDER_TEXTS["rate_limit"], "rate_limit_error"))
+    if shape == "unavailable":
+        return httpx2.Response(503, request=request, json=error_body(
+            _STREAM_PROVIDER_TEXTS["unavailable"], "overloaded_error"))
+    if shape == "spend-limit":
+        # the documented spend-cap answer: a 429 whose error carries the
+        # code that tells it from a rate limit
+        return httpx2.Response(429, request=request, json=error_body(
+            _STREAM_PROVIDER_TEXTS["spend_limit"], "rate_limit_error",
+            {"error_code": "enforced_spend_limit_reached"}))
+    if shape == "error-first":
+        return httpx2.Response(200, request=request, headers=stream_headers,
+                               content=_stream_error_event())
+    assert shape == "text-then-error", shape
+    return httpx2.Response(
+        200, request=request, headers=stream_headers,
+        content=(_stream_message_start()
+                 + _stream_text("We should ", "start with ")
+                 + _stream_error_event()))
+
+
+#: One row per shape the brief names. ``requests`` is how many times the
+#: transport is asked with one SDK retry allowed: the SDK retries a
+#: failed request before any event arrives, and never an error in a
+#: stream — so a row with two requests also pins that the door adds no
+#: retry of its own to the SDK's.
+_STREAM_FAILURE_SHAPES: tuple[dict[str, Any], ...] = (
+    {"shape": "a-connection-failure", "answer": "connect-error",
+     "typed": "LLMConnectionError", "sdk_class": "APIConnectionError",
+     "status": None, "code": "provider_unreachable", "retryable": True,
+     "tokens": [], "outcome": "connection_error", "requests": 2},
+    {"shape": "b-http-429", "answer": "rate-limit",
+     "typed": "LLMProviderError", "sdk_class": "RateLimitError",
+     "status": 429, "code": "provider_error", "retryable": False,
+     "tokens": [], "outcome": "provider_error", "requests": 2},
+    {"shape": "c-http-503", "answer": "unavailable",
+     "typed": "LLMProviderError", "sdk_class": "ServiceUnavailableError",
+     "status": 503, "code": "provider_error", "retryable": False,
+     "tokens": [], "outcome": "provider_error", "requests": 2},
+    {"shape": "d-spend-limit", "answer": "spend-limit",
+     "typed": "LLMSpendLimitError",
+     "sdk_class": "EnforcedSpendLimitReachedError",
+     "status": 429, "code": "spend_limit", "retryable": False,
+     "tokens": [], "outcome": "spend_limit", "requests": 2},
+    {"shape": "e-error-event-first", "answer": "error-first",
+     "typed": "LLMProviderError", "sdk_class": "APIStatusError",
+     "status": 200, "code": "provider_error", "retryable": False,
+     "tokens": [], "outcome": "provider_error", "requests": 1},
+    {"shape": "f-text-then-error-event", "answer": "text-then-error",
+     "typed": "LLMProviderError", "sdk_class": "APIStatusError",
+     "status": 200, "code": "provider_error", "retryable": False,
+     "tokens": ["We should ", "start with "], "outcome": "provider_error",
+     "requests": 1},
+)
+
+
+@pytest.mark.parametrize(
+    "shape", _STREAM_FAILURE_SHAPES, ids=lambda row: str(row["shape"]))
+def test_followup_stream_failure_mapping(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture, shape: dict[str, Any]) -> None:
+    """Goal 3: one provider failure shape, through the real provider client.
+
+    The provider is the real ``AnthropicLLMClient`` over an in-memory
+    transport that fails the way the vendor documents. The turn goes
+    through the route, so what is checked is what a client sees and what
+    is stored: the typed error the client's ``stream()`` maps the SDK's
+    exception to — with the class and status that survive the mapping,
+    and the SDK's own exception chained away because its message quotes
+    the provider's text — the SSE ``error`` event's code and retryable
+    flag, exactly one; no assistant message and no job; and the ledger
+    row the door writes for a failed attempt. No log line of the
+    application's carries the provider's text or the client's words.
+    """
+    import traceback
+
+    import httpx2
+    from anthropic import Anthropic
+
+    import app.llm.client as client_module
+    import app.llm.streaming as streaming_module
+    from app.llm.providers.anthropic_client import AnthropicLLMClient
+    from app.llm.purposes import Purpose
+    from app.models import AICall
+
+    requests_seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Record the request and fail it the way the shape says."""
+        requests_seen.append(json.loads(request.content))
+        return _stream_failure_answer(shape["answer"], request)  # type: ignore[return-value]
+
+    transports: list[httpx2.Client] = []
+
+    def provider(*, max_retries: int) -> AnthropicLLMClient:
+        """Build the real client over the failing transport."""
+        transport = httpx2.Client(transport=httpx2.MockTransport(handler))
+        transports.append(transport)
+        return AnthropicLLMClient(sdk_client=Anthropic(
+            api_key="dummy-key-for-the-hermetic-transport",
+            base_url="https://api.anthropic.com",
+            max_retries=max_retries,
+            timeout=httpx2.Timeout(10.0, connect=2.0),
+            http_client=transport))
+
+    over = provider(max_retries=1)
+    monkeypatch.setattr(streaming_module, "get_client", lambda: over)
+
+    http = _client()
+    with _interview_world(tmp_path) as world:
+        _session_id, turn_path = _open_session_for_turns(http, world)
+
+        caplog.clear()
+        events, waited = _post_turn(
+            http, turn_path, world, _CLIENT_WORDS)
+
+        # --- the client's view: the tokens that arrived, then one error
+        assert [name for name, _ in events] == [
+            "token"] * len(shape["tokens"]) + ["error"], events
+        assert [json.loads(data)["text"] for name, data in events
+                if name == "token"] == shape["tokens"]
+        assert json.loads(events[-1][1]) == {
+            "code": shape["code"], "retryable": shape["retryable"]}
+        assert waited < 4.0, waited
+
+        # --- what is stored: no reply, no job, one ledger row
+        assert [m.role for m in _messages_of(world)] == ["client"], (
+            "a failed stream left an assistant message")
+        assert _job_rows(world) == [], "a failed stream offered a job"
+        ledger = _rows(world, AICall)
+        assert [(row.outcome, row.purpose, row.prompt_version,
+                 row.input_tokens, row.output_tokens, row.project_id)
+                for row in ledger] == [(
+            shape["outcome"], "interview_reply", "interview_reply_v1",
+            0, 0, world.project_id)], [row.outcome for row in ledger]
+        _assert_gate_empty()
+
+        # --- the wire: the SDK's own retries, and no second attempt by
+        #     the door or the client
+        assert len(requests_seen) == shape["requests"], len(requests_seen)
+        assert all(request["stream"] is True for request in requests_seen)
+
+        # --- the log of the turn: classes, statuses and ids — never
+        #     content
+        from app.core.logging import JsonFormatter
+        lines = [JsonFormatter().format(record) for record in caplog.records
+                 if record.name.startswith("app.")]
+        assert lines, "the failed stream wrote no log line"
+        for line in lines:
+            for text in (*_STREAM_PROVIDER_TEXTS.values(), _CLIENT_WORDS,
+                         "Phrases the plan"):
+                assert text not in line, line
+            assert "Traceback" not in line, line
+        provider_lines = [line for line in lines
+                          if '"llm call failed' in line]
+        assert len(provider_lines) == 1, lines
+        written = json.loads(provider_lines[0])["message"]
+        assert f"error={shape['sdk_class']}" in written, written
+        assert f"status={shape['status']}" in written, written
+
+        # --- the typed error itself, called directly with no SDK retry
+        pieces: list[str] = []
+        failure: client_module.LLMError | None = None
+        try:
+            provider(max_retries=0).stream(
+                Purpose.INTERVIEW_REPLY, "Phrases the plan's question.",
+                on_text=pieces.append)
+        except client_module.LLMError as error:
+            failure = error
+        assert failure is not None, "the failing stream returned a result"
+        assert type(failure) is getattr(client_module, shape["typed"]), (
+            type(failure).__name__)
+        assert pieces == shape["tokens"], pieces
+        assert getattr(failure, "status_code", None) == shape["status"]
+        assert getattr(failure, "error_class", None) == shape["sdk_class"]
+        # the SDK's exception is chained away: its message quotes the
+        # provider's text, and a traceback of this error must not show it
+        assert failure.__cause__ is None and failure.__suppress_context__
+        rendered = "".join(traceback.format_exception(failure))
+        for text in _STREAM_PROVIDER_TEXTS.values():
+            assert text not in str(failure)
+            assert text not in rendered, rendered
+
+    for transport in transports:
+        transport.close()
 
 
 # ----------------------------------------------------------------------

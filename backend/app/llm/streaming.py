@@ -25,13 +25,22 @@ Per attempt:
    module checks is the *caller's* backstop, not the only bound: the
    route stops waiting on its own clock (``ARCHITECTURE.md`` §9's
    300-second ceiling is the caller's to hold).
-4. **The ledger row, still inside the seat, on every exit path** —
-   success, refusal, truncation, connection failure, provider error
-   and the deadline itself. Whatever usage the response reported
-   rides the typed errors to the ledger, exactly as the buffered
-   door's do; when nothing arrived, the row records the attempt with
-   zero tokens and the outcome's category, because even a failed
-   attempt is a fact.
+4. **The ledger row, still inside the seat, on every exit that a
+   result or a typed error comes out of** — success, refusal,
+   truncation, connection failure, provider error and the deadline
+   itself. Whatever usage the response reported rides the typed errors
+   to the ledger, exactly as the buffered door's do; when nothing
+   arrived, the row records the attempt with zero tokens and the
+   outcome's category, because even a failed attempt is a fact. Two
+   kinds of exit write no row. A refusal before the call — a
+   configuration error, an exhausted budget, a gate that offered no
+   seat — sends nothing and spends nothing. An untyped failure — an
+   exception no typed outcome names, because the provider client has
+   no mapping clause for it — carries no fact a row could hold: its
+   tokens are unknown and its outcome would be a guess. The turn engine
+   logs that failure with its class and the place it was raised; its
+   repair is a mapping clause in the provider client, which makes it
+   typed, and so recorded.
 
 No retries happen here. A streamed reply that failed mid-stream has
 already shown its tokens to a client; replaying them would forge a

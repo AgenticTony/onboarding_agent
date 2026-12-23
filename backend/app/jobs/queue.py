@@ -47,6 +47,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.jobs import registry
@@ -185,6 +186,7 @@ def offer(
         payload: dict[str, Any] | None = None,
         max_attempts: int | None = None,
         now: datetime.datetime | None = None,
+        session: Session | None = None,
 ) -> uuid.UUID:
     """Offer one job, idempotently by the project's ``(kind, job_key)``.
 
@@ -197,6 +199,9 @@ def offer(
     tenant's row. The kind must be registered: an unknown kind is
     refused here, when the job is offered, never at claim time.
 
+    The offer runs in a session of its own and is committed before it
+    returns, unless *session* hands it a caller's transaction to join.
+
     Args:
         kind: The registered job kind.
         job_key: The idempotency key, unique within the project and
@@ -206,6 +211,15 @@ def offer(
         payload: The handler's input, or ``None``.
         max_attempts: The attempt budget; the registry's when omitted.
         now: The moment to stamp; the queue's clock when omitted.
+        session: A caller's session whose transaction this offer joins;
+            omitted, the offer opens and commits one of its own. A
+            joined offer writes its row into the caller's transaction
+            and commits and rolls back nothing itself: no other session
+            sees the job until the caller commits, and the caller's
+            rollback takes the job with whatever else it wrote. The
+            turn engine uses this to store a reply and its extraction
+            job as one write. The row is flushed before the offer
+            returns, so a refused insert raises from here.
 
     Returns:
         The job's id — the existing row's when the key was already
@@ -214,6 +228,12 @@ def offer(
     Raises:
         UnknownJobKind: When no handler is registered under *kind*.
         ValueError: When *max_attempts* is given and out of range.
+        sqlalchemy.exc.IntegrityError: Only in a joined session: the
+            row's insert was refused, and the refusal is the caller's
+            to handle. Inside one transaction there is no re-reading
+            the winner of a race — on PostgreSQL the refused statement
+            has aborted the whole transaction — so a joined offer never
+            recovers on its own, and an offer of its own always does.
     """
     spec = registry.spec(kind)
     budget = spec.max_attempts if max_attempts is None else max_attempts
@@ -236,35 +256,68 @@ def offer(
         updated_at=moment,
         payload=payload,
     )
-    # idempotent by key, within one project — the service path scopes
-    # this statement by the tenant like every other: read first, insert
-    # on a miss, and on the one race two offers of one key can run, the
-    # unique constraint makes the loser's insert an IntegrityError and
-    # the re-read the winner
-    with SessionLocal() as session:
-        existing = session.scalars(
+    if session is not None:
+        # the caller's transaction: written here, committed by the caller
+        return _offer_in(session, offered, joined=True)
+    with SessionLocal() as own:
+        return _offer_in(own, offered, joined=False)
+
+
+def _offer_in(session: Session, offered: Job, *, joined: bool) -> uuid.UUID:
+    """Write one offered job through *session*, idempotent by its key.
+
+    The key is read first and the row inserted on a miss. On the one
+    race two offers of one key can run, the unique constraint makes the
+    loser's insert an ``IntegrityError``: an offer of its own rolls back
+    and re-reads the winner, and a joined one cannot — the refused
+    statement has failed the caller's whole transaction.
+
+    Args:
+        session: The session the row is written through.
+        offered: The row to insert when the key was never offered.
+        joined: Whether *session* is a caller's transaction, in which
+            nothing here commits or rolls back; else the offer commits
+            in a session of its own.
+
+    Returns:
+        The job's id: the existing row's when the key was already
+        offered, the new row's otherwise.
+
+    Raises:
+        sqlalchemy.exc.IntegrityError: In a joined session only, when the
+            insert was refused (see :func:`offer`).
+    """
+    def existing_id() -> uuid.UUID | None:
+        """Return the id of the row already holding this key, if any."""
+        return session.scalars(
             select(Job.id).where(
-                Job.organisation_id == organisation_id,
-                Job.project_id == project_id,
-                Job.kind == kind, Job.job_key == job_key)
+                Job.organisation_id == offered.organisation_id,
+                Job.project_id == offered.project_id,
+                Job.kind == offered.kind,
+                Job.job_key == offered.job_key)
         ).first()
-        if existing is not None:
-            return existing
-        session.add(offered)
-        try:
-            session.commit()
-        except IntegrityError:
-            session.rollback()
-            existing = session.scalars(
-                select(Job.id).where(
-                    Job.organisation_id == organisation_id,
-                    Job.project_id == project_id,
-                    Job.kind == kind, Job.job_key == job_key)
-            ).first()
-            assert existing is not None, (
-                "the unique constraint fired for a key no row holds")
-            return existing
+
+    # idempotent by key, within one project — the service path scopes
+    # this statement by the tenant like every other
+    found = existing_id()
+    if found is not None:
+        # a repeat offer changes nothing: the first offer's row is the job
+        return found
+    session.add(offered)
+    if joined:
+        # attempted here, so the refusal raises here; the caller owns the
+        # commit and the rollback
+        session.flush()
         return offered.id
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        existing = existing_id()
+        assert existing is not None, (
+            "the unique constraint fired for a key no row holds")
+        return existing
+    return offered.id
 
 
 def claim(

@@ -49,6 +49,10 @@ class LLMConfigurationError(LLMError):
 
     An unknown provider name, the fake provider in production, or the
     anthropic provider without a key: raised before any request is made.
+    Through the streamed door also a purpose it does not serve, a
+    prompt version no committed template holds, or a deadline that is
+    not positive — each before any request, any seat or any budget
+    check, as the door's own refusals.
     """
 
 
@@ -61,9 +65,9 @@ class LLMConnectionError(LLMError):
 
     Attributes:
         error_class: The SDK exception's class name — ``APITimeoutError``
-            against ``APIConnectError`` is the difference between raising
-            the timeout and looking at the network. A category, never
-            content.
+            against ``APIConnectionError`` is the difference between a
+            request that timed out and one that could not connect. A
+            category, never content.
     """
 
     def __init__(self, message: str, *, error_class: str | None = None) -> None:
@@ -82,6 +86,10 @@ class LLMProviderError(LLMError):
 
     Attributes:
         status_code: The HTTP status the provider answered, when it did.
+            For an ``error`` event the provider sends inside a stream
+            this is the stream's own 200 — the request succeeded and the
+            stream then failed — and the error class tells the two
+            apart.
         error_class: The SDK exception's class name — a category, never
             content.
     """
@@ -346,6 +354,17 @@ class LLMClient(Protocol):
             The same typed errors as :meth:`complete`, raised after the
             stream ended or failed; a mid-stream provider error is an
             :class:`LLMProviderError` or :class:`LLMConnectionError`
-            like its buffered counterpart.
+            like its buffered counterpart. In the SDK this repository
+            pins (``anthropic`` 2.20.0), measured: an ``error`` event
+            the provider sends inside the stream is raised by the SDK
+            as its own status error while the body is read, with the
+            stream's 200 for a status, and maps to
+            :class:`LLMProviderError`; a connection that drops or stalls
+            while the body is read is wrapped by the SDK in its own
+            connection error and maps to :class:`LLMConnectionError`.
+            The vendor's errors page lists ``httpx2.TransportError`` for
+            the second, so an SDK upgrade must re-measure both — the
+            mapping tests in ``backend/tests/test_wo14.py`` do, through
+            this client over the in-memory transport.
         """
         ...
