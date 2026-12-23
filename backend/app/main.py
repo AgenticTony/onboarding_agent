@@ -50,6 +50,7 @@ from app.api.v1 import admin_invitations as v1_admin_invitations
 from app.api.v1 import admin_projects as v1_admin_projects
 from app.api.v1 import auth as v1_auth
 from app.api.v1 import consents as v1_consents
+from app.api.v1 import documents as v1_documents
 from app.api.v1 import invitations as v1_invitations
 from app.api.v1 import projects as v1_projects
 from app.api.v1 import sessions as v1_sessions
@@ -422,6 +423,7 @@ def create_app() -> FastAPI:
     application.include_router(v1_admin_invitations.router)
     application.include_router(v1_invitations.router)
     application.include_router(v1_consents.router)
+    application.include_router(v1_documents.router)
     return application
 
 

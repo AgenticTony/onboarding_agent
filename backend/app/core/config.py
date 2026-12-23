@@ -64,6 +64,17 @@ message count, per-user turn rate limits, the turn's wall-clock
 deadline (bounded under the bridge's 300-second ceiling, because the
 SDK's own timeout arithmetic can exceed it), the transcript window the
 reply prompt carries, and the SSE heartbeat interval.
+The settings WO-16 adds: ``PORTAL_STORAGE_BUCKET`` (the one private
+Storage bucket documents live in), ``PORTAL_UPLOAD_MAX_BYTES`` (the
+streaming size limit, 4 MiB by default per ADR-033, capped below the
+bridge platform's 4.5 MB body limit with room for the multipart
+envelope), ``PORTAL_UPLOAD_PIXEL_CAP`` (the decompression-bomb
+guard, 40 million pixels by default) and
+``PORTAL_UPLOAD_MAX_IN_FLIGHT`` (how many uploads may be open at
+once; past it the route answers 429),
+``PORTAL_UPLOAD_MAX_IN_FLIGHT_PER_USER`` (one user's share of that
+bound) and ``PORTAL_UPLOAD_BODY_TIMEOUT_SECONDS`` (every upload ends
+within it, whatever the client does).
 
 Required values are validated when ``PORTAL_ENV`` is ``production``:
 ``REQUIRED_IN_PRODUCTION`` names the settings that must not be ``None``.
@@ -305,6 +316,52 @@ class Settings(BaseSettings):
     # shutdown. The third way to run a drainer — python -m app.worker,
     # in the foreground as its own process — reads no setting at all.
     jobs_drainer: Literal["off", "thread"] = "off"
+    # The private Storage bucket every document lives in (WO-16): one
+    # bucket for the whole application, with the quarantine and clean
+    # prefixes inside it doing the separation. Not in
+    # REQUIRED_IN_PRODUCTION: the storage seam fails closed at first
+    # use — 503, nothing written — when the Supabase settings above
+    # are unset, which is exactly what CI boots with.
+    storage_bucket: str = "documents"
+    # The upload size limit in bytes (WO-16 AC-1, ADR-033): 4 MiB by
+    # default. The upper bound of 4_400_000 leaves 100 KiB of the
+    # bridge platform's 4.5 MB request-body refusal for the multipart
+    # envelope around the file — boundaries, part headers and the
+    # size field, a few hundred bytes at most — so a limit at the
+    # bound still cannot produce a bridge error the API's own answer
+    # would explain better.
+    upload_max_bytes: int = Field(default=4_194_304, ge=1, le=4_400_000)
+    # The pixel cap an uploaded image's dimensions may multiply to
+    # (WO-16 AC-3): 40 million pixels by default, the decompression-
+    # bomb guard. The cap is on width times height, never on width or
+    # height alone — a long thin scan is a legitimate document. The
+    # upper bound of 400 million is the ceiling beyond which a
+    # configuration would promise more pixels than the byte limit
+    # could ever honestly carry.
+    upload_pixel_cap: int = Field(
+        default=40_000_000, ge=1, le=400_000_000)
+    # How many uploads may be in flight at once (WO-16 AC-6): each
+    # holds an in-flight slot for its request's lifetime, so a bound
+    # keeps signed-in clients from stalling the API by holding
+    # uploads open. Over the bound the route answers 429 with a
+    # Retry-After hint.
+    upload_max_in_flight: int = Field(default=8, ge=1, le=64)
+    # How many of the in-flight slots one user may hold: past their
+    # share the user's own uploads are refused while others still go
+    # through. The default of 4 is half the default bound — one user
+    # maxing their share always leaves the other half for everyone
+    # else — and matches a client screen uploading a handful of
+    # files at once (WO-16 S2/AC-7).
+    upload_max_in_flight_per_user: int = Field(default=4, ge=1, le=64)
+    # How long an upload may run once it holds its slot, seconds:
+    # every upload ends within this budget whatever the client does —
+    # parked, or trickling one byte at a time — answered with 408,
+    # its partial object removed, its slot returned. Sixty seconds
+    # carries a full 4 MiB upload over a slow (~0.5 Mbps) mobile
+    # link with room to spare, and cuts a slowloris hold at one
+    # minute per slot.
+    upload_body_timeout_seconds: float = Field(
+        default=60.0, ge=5.0, le=600.0)
 
     # The interview settings (WO-14). The message length cap counts
     # code points — Python's len() on the decoded text: one emoji is
@@ -356,6 +413,29 @@ class Settings(BaseSettings):
     REQUIRED_IN_PRODUCTION: ClassVar[frozenset[str]] = frozenset(
         {"database_url"}
     )
+
+    @pydantic.model_validator(mode="after")
+    def _upload_share_leaves_room(self) -> Settings:
+        """Refuse a per-user share that reaches the global bound.
+
+        Returns:
+            The settings, once the share leaves at least one global
+            slot for another account.
+
+        Raises:
+            ValidationError: When the per-user share reaches or
+                passes the in-flight bound: a share equal to the
+                bound hands one account every slot, which is what
+                the share exists to prevent — the same shape as the
+                model gate's reserved-seats rule.
+        """
+        if (self.upload_max_in_flight_per_user
+                >= self.upload_max_in_flight):
+            raise ValueError(
+                "PORTAL_UPLOAD_MAX_IN_FLIGHT_PER_USER must be below"
+                " PORTAL_UPLOAD_MAX_IN_FLIGHT: a share that reaches"
+                " the bound lets one account take every upload slot")
+        return self
 
     @pydantic.model_validator(mode="after")
     def _reserved_seats_leave_batch_capacity(self) -> Settings:

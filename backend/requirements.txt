@@ -38,3 +38,11 @@ cryptography>=51,<52
 # (backend/app/llm/registry.py) with an explicit key, retry budget and
 # timeout. Apache-2.0; its transitive pins are in the lock files.
 anthropic>=2.20,<3
+# Document uploads (WO-16): python-multipart (Apache-2.0) is driven
+# directly — its MultipartParser consumes the request stream without
+# the framework's disk spooling; pillow (MIT-CMU) decodes uploaded
+# images for the pixel-cap and truncation guards; filetype (MIT)
+# sniffs content types from signatures, never from names.
+python-multipart>=0.0.36,<0.1
+pillow>=13.0,<14
+filetype>=1.2,<2

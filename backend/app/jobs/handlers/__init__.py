@@ -14,6 +14,6 @@ its own name.
 
 from __future__ import annotations
 
-from app.jobs.handlers import extract_turn
+from app.jobs.handlers import extract_turn, scan_document
 
-__all__ = ["extract_turn"]
+__all__ = ["extract_turn", "scan_document"]
