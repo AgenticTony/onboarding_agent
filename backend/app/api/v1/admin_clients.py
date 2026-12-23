@@ -13,7 +13,7 @@ relying on.
 
 Every write is one transaction with exactly one audit event through
 the shared helper: the client row is flushed first, then
-:func:`app.audit.recorder.record_event` appends and flushes the event,
+:func:`app.audit.recorder.record` appends and flushes the event,
 so a write whose event cannot be stored does not happen.
 """
 
@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 
-from app.audit.recorder import record_event
+from app.audit.recorder import record
 from app.auth.dependencies import RequestDB, require_org_member
 from app.auth.principals import OrgPrincipal
 from app.models import Client
@@ -123,9 +123,10 @@ def create_client(
     )
     session.add(client)
     session.flush()
-    record_event(
+    record(
         session,
         organisation_id=principal.organisation_id,
+        actor_type="org_member",
         actor_user_id=principal.user_id,
         action="client.created",
         object_type="client",

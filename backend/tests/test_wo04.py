@@ -1068,13 +1068,17 @@ def _purge_two_org_world(world: _TwoOrgWorld) -> None:
     Args:
         world: The ids returned by ``_seed_two_org_world``.
     """
-    from app.core import database
+    from audit_scratch import purge_audit_events
+    from sqlalchemy import delete
 
+    from app.core import database
+    from app.models import AuditEvent
+
+    # the append-only guard refuses the delete otherwise: this is the
+    # one way a test empties the audit table (tests/audit_scratch.py)
+    purge_audit_events(delete(AuditEvent).where(
+        AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
     with database.SessionLocal() as session:
-        session.execute(text(
-            "DELETE FROM public.audit_events"
-            " WHERE organisation_id IN (:a, :b)"),
-            {"a": world.org_a, "b": world.org_b})
         session.execute(text(
             "DELETE FROM public.project_members"
             " WHERE organisation_id IN (:a, :b)"),
@@ -3308,6 +3312,7 @@ def _leave_log_route_world(world: _LogRouteWorld) -> None:
     Args:
         world: The world ``_enter_log_route_world`` seeded.
     """
+    from audit_scratch import purge_audit_events
     from sqlalchemy import delete
 
     from app.core import database
@@ -3320,8 +3325,12 @@ def _leave_log_route_world(world: _LogRouteWorld) -> None:
         Project,
     )
 
+    # the append-only guard refuses the delete otherwise: this is the
+    # one way a test empties the audit table (tests/audit_scratch.py)
+    purge_audit_events(delete(AuditEvent).where(
+        AuditEvent.organisation_id == world.organisation_id))
     with database.SessionLocal() as session:
-        for model in (AuditEvent, Invitation, Project, OrgMember, Client):
+        for model in (Invitation, Project, OrgMember, Client):
             session.execute(delete(model).where(
                 model.organisation_id == world.organisation_id))
         session.execute(delete(Organisation).where(

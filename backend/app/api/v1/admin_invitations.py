@@ -5,7 +5,7 @@ exactly as the project routes do: the same principal gates
 (``require_org_member`` for the role split, ``require_project_member``
 stacked behind it), the same one indistinguishable 404 for a foreign
 or missing project id, the same request session under row-level
-security, and the same audit seam — one :func:`record_event` call per
+security, and the same audit seam — one :func:`record` call per
 write, on the caller's session, inside the same transaction.
 
 **The token.** Thirty-two random bytes from ``secrets``, URL-safe in
@@ -76,7 +76,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import DataError, IntegrityError
 
-from app.audit.recorder import record_event
+from app.audit.recorder import record
 from app.auth.dependencies import (
     RequestDB,
     require_org_member,
@@ -387,10 +387,11 @@ def create_invitation(
         )
         if moved.rowcount == 1:
             session.expire(project, ["status", "updated_at"])
-            record_event(
+            record(
                 session,
                 organisation_id=principal.organisation_id,
                 project_id=project_id,
+                actor_type="org_member",
                 actor_user_id=principal.user_id,
                 action="project.updated",
                 object_type="project",
@@ -421,20 +422,22 @@ def create_invitation(
     # the earlier row's revocation, then the new row's creation. Only
     # the ids the update actually stamped are recorded.
     for stamped_id in stamped_ids:
-        record_event(
+        record(
             session,
             organisation_id=principal.organisation_id,
             project_id=project_id,
+            actor_type="org_member",
             actor_user_id=principal.user_id,
             action="invitation.revoked",
             object_type="invitation",
             object_id=str(stamped_id),
             details={"reason": "superseded"},
         )
-    record_event(
+    record(
         session,
         organisation_id=principal.organisation_id,
         project_id=project_id,
+        actor_type="org_member",
         actor_user_id=principal.user_id,
         action="invitation.created",
         object_type="invitation",
@@ -568,10 +571,11 @@ def revoke_invitation(
         .values(revoked_at=utcnow(), updated_at=utcnow())
     )
     if moved.rowcount == 1:
-        record_event(
+        record(
             session,
             organisation_id=principal.organisation_id,
             project_id=project_id,
+            actor_type="org_member",
             actor_user_id=principal.user_id,
             action="invitation.revoked",
             object_type="invitation",

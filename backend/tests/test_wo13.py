@@ -2512,6 +2512,9 @@ def test_ac_6(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             assert _rows_for(world_a, OpenQuestion) == []
         finally:
             _purge_extraction_rows(world_b, prove_empty=False)
+            # the second world's own rows too: its organisation, client
+            # and project would otherwise survive on the shared leg
+            _purge_world(world_b, prove_empty=False)
 
 
 # --------------------------------------------------------------------------
