@@ -430,6 +430,7 @@ def _purge_world(world: _World) -> None:
     ORM statements, not raw SQL: the purge must run on both dialects,
     and SQLite has no ``public.`` schema prefix.
     """
+    from audit_scratch import purge_audit_events
     from sqlalchemy import delete, func, select
 
     from app.core import database
@@ -442,9 +443,9 @@ def _purge_world(world: _World) -> None:
         ProjectMember,
     )
 
+    purge_audit_events(delete(AuditEvent).where(
+        AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
     with database.SessionLocal() as session:
-        session.execute(delete(AuditEvent).where(
-            AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
         session.execute(delete(ProjectMember).where(
             ProjectMember.organisation_id.in_((world.org_a, world.org_b))))
         session.execute(delete(Project).where(

@@ -2,8 +2,9 @@
 
 User identifiers are plain UUID columns, never foreign keys into
 Supabase's ``auth`` schema (ARCHITECTURE.md §10), so the test database
-can be an ordinary Postgres. ``audit_events`` is append-only by design;
-its update-refusing trigger is WO-26's, not this order's.
+can be an ordinary Postgres. ``audit_events`` is append-only by design:
+the policy package's guard trigger refuses every ``UPDATE``, ``DELETE``
+and ``TRUNCATE`` on it, for every role.
 
 Tenancy travels with every reference: parent tables carry a composite
 unique ``(organisation_id, id)`` and children reference it with a
@@ -170,8 +171,13 @@ class ProjectMember(TimestampMixin, TenantBase):
 class AuditEvent(TenantBase):
     """One append-only audit row.
 
-    No ``updated_at``: an audit row is never edited. The
-    update-and-delete-refusing trigger is WO-26's.
+    No ``updated_at``: an audit row is never edited, and the policy
+    package's guard trigger refuses any attempt to. The actor is a
+    closed pair: a person — an organisation member or a client —
+    carries a user id, a job or the system carries none. Rows written
+    before the columns existed carry ``NULL`` for both the type and
+    the request id, and the reads show that honestly rather than
+    back-filling a guess into history.
     """
 
     __tablename__ = "audit_events"
@@ -182,12 +188,30 @@ class AuditEvent(TenantBase):
             ["organisation_id", "project_id"],
             ["projects.organisation_id", "projects.id"],
         ),
+        CheckConstraint(
+            "actor_type IS NULL"
+            " OR (actor_type IN ('org_member', 'client')"
+            "     AND actor_user_id IS NOT NULL)"
+            " OR (actor_type IN ('job', 'system')"
+            "     AND actor_user_id IS NULL)",
+            name="actor_shape"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     # CLI and system actions have no user; org-level actions no project.
     project_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column()
+    actor_type: Mapped[str | None] = mapped_column(
+        String(16),
+        comment=(
+            "Who acted: an organisation member or a client carries a"
+            " user id; a job or the system carries none. NULL marks the"
+            " rows written before this column existed."))
+    request_id: Mapped[str | None] = mapped_column(
+        String(64),
+        comment=(
+            "The request the event was written in, the id the response"
+            " carried. NULL outside a request — a job, the bootstrap."))
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     object_type: Mapped[str] = mapped_column(String(100), nullable=False)
     object_id: Mapped[str | None] = mapped_column(String(255))

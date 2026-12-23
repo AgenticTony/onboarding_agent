@@ -35,6 +35,11 @@ What it applies, idempotently, on PostgreSQL only:
   trail, which no role may update or delete; and an active project
   member — a client — reads exactly the project an active membership
   names, and nothing else anywhere.
+* the audit trail's append-only guard: one ``BEFORE UPDATE OR DELETE
+  OR TRUNCATE ... FOR EACH STATEMENT`` trigger on ``audit_events``,
+  ``ENABLE ALWAYS``, whose function raises SQLSTATE ``42501`` naming
+  the operation and nothing of any row — grants alone cannot bind the
+  table owner, the trigger can (WO-26 S1).
 
 ``auth.uid()`` is wrapped in a scalar subquery at each call site, the
 pattern the Supabase guide recommends so the planner caches the claim
@@ -105,6 +110,43 @@ _HELPER_SIGNATURES = (
     "portal_rls.active_org_role(uuid, uuid)",
     "portal_rls.is_active_project_member(uuid, uuid, uuid)",
 )
+
+# The append-only guard, exactly as applied (WO-26 S1). One
+# statement-level trigger covers UPDATE, DELETE and TRUNCATE — a
+# statement is refused whatever rows it would touch, zero included —
+# and it is armed ENABLE ALWAYS so no replication role can silence it
+# (postgresql.org, ``ALTER TABLE``: simply-enabled triggers do not fire
+# under ``session_replication_role = replica``; ALWAYS ones do). The
+# function is SECURITY DEFINER with an empty search_path like every
+# function in the schema, and nobody but its owner holds EXECUTE on
+# it: firing a trigger checks no EXECUTE privilege (postgresql.org,
+# ``CREATE TRIGGER``: the privilege is checked when the trigger is
+# *created*, and its owner created it), so none is granted — a role
+# that cannot so much as resolve the function cannot evade it either.
+TRIGGER_FUNCTIONS: dict[str, str] = {
+    "audit_events": """CREATE OR REPLACE FUNCTION portal_rls.refuse_audit_events_change()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = ''
+    AS $$
+        BEGIN
+            RAISE EXCEPTION
+                'audit_events is append-only: % refused', TG_OP
+                USING ERRCODE = '42501';
+        END
+    $$""",
+}
+
+# The signatures, as REVOKE spells them.
+_TRIGGER_SIGNATURES = (
+    "portal_rls.refuse_audit_events_change()",
+)
+
+#: One guard per guarded table, named after what it protects.
+TRIGGERS: dict[str, str] = {
+    "audit_events": "audit_events_append_only_guard",
+}
 
 # Exactly this DML for authenticated on each table — and nothing for
 # anon. audit_events is append-only: SELECT and INSERT, never UPDATE or
@@ -341,6 +383,90 @@ def helper_privilege_statements() -> tuple[str, ...]:
     return tuple(statements)
 
 
+def trigger_function_statements() -> tuple[str, ...]:
+    """Return the statements that install the append-only guard function.
+
+    Returns:
+        The idempotent create, then the one privilege statement: the
+        function is revoked from ``PUBLIC`` and ``anon`` and granted to
+        nobody — firing it needs no EXECUTE privilege, and leaving it
+        uncallable by every client role keeps it out of reach.
+    """
+    statements = [TRIGGER_FUNCTIONS["audit_events"]]
+    for signature in _TRIGGER_SIGNATURES:
+        statements.append(
+            f'REVOKE ALL ON FUNCTION {signature} FROM PUBLIC, anon')
+    return tuple(statements)
+
+
+def trigger_statements(table: str) -> tuple[str, ...]:
+    """Return the statements that install one table's guard trigger.
+
+    Args:
+        table: The guarded table's name, one of ``TRIGGERS``.
+
+    Returns:
+        The idempotent drop, the create — one statement-level trigger
+        for ``UPDATE``, ``DELETE`` and ``TRUNCATE`` together — and the
+        arming to fire under every replication role, in execution
+        order.
+    """
+    trigger = TRIGGERS[table]
+    target = f'public."{table}"'
+    return (
+        f'DROP TRIGGER IF EXISTS "{trigger}" ON {target}',
+        f'CREATE TRIGGER "{trigger}"'
+        ' BEFORE UPDATE OR DELETE OR TRUNCATE'
+        f' ON {target} FOR EACH STATEMENT EXECUTE FUNCTION'
+        f' portal_rls.{_trigger_function(table)}()',
+        f'ALTER TABLE {target} ENABLE ALWAYS TRIGGER "{trigger}"',
+    )
+
+
+def _trigger_function(table: str) -> str:
+    """Return the guard function's bare name for one table.
+
+    Args:
+        table: The guarded table's name.
+
+    Returns:
+        The function name, unqualified.
+    """
+    return {
+        "audit_events": "refuse_audit_events_change",
+    }[table]
+
+
+def remove_audit_guard(connection: Connection) -> None:
+    """Remove the append-only guard: the trigger, then its function.
+
+    A function a trigger depends on cannot be dropped before it, so
+    the order is the trigger first (postgresql.org, ``DROP FUNCTION``:
+    dependent objects block the drop). On any non-PostgreSQL dialect
+    this is a documented no-op, and a database without the private
+    schema holds nothing to remove.
+
+    Args:
+        connection: The connection the downgrade or removal runs on.
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    schema_present = connection.execute(
+        text("SELECT 1 FROM pg_namespace WHERE nspname = :schema"),
+        {"schema": SCHEMA},
+    ).first()
+    if schema_present is None:
+        return
+    existing = _public_tables(connection)
+    if "audit_events" not in existing:
+        return
+    connection.execute(text(
+        f'DROP TRIGGER IF EXISTS "{TRIGGERS["audit_events"]}"'
+        ' ON public."audit_events"'))
+    for signature in _TRIGGER_SIGNATURES:
+        connection.execute(text(f'DROP FUNCTION IF EXISTS {signature}'))
+
+
 def apply(connection: Connection) -> None:
     """Apply the module's SQL, idempotently, to one connection.
 
@@ -358,6 +484,10 @@ def apply(connection: Connection) -> None:
     for statement in helper_privilege_statements():
         connection.execute(text(statement))
     existing = _public_tables(connection)
+    if "audit_events" in existing:
+        # the guard function before any trigger can reference it
+        for statement in trigger_function_statements():
+            connection.execute(text(statement))
     for table in TABLES:
         # a table that does not exist yet belongs to a later migration,
         # which applies this package itself when it creates it
@@ -369,6 +499,9 @@ def apply(connection: Connection) -> None:
             connection.execute(text(statement))
         for statement in policy_statements(table):
             connection.execute(text(statement))
+        if table in TRIGGERS:
+            for statement in trigger_statements(table):
+                connection.execute(text(statement))
 
 
 def remove(connection: Connection) -> None:
@@ -386,6 +519,7 @@ def remove(connection: Connection) -> None:
     """
     if connection.dialect.name != "postgresql":
         return
+    remove_audit_guard(connection)
     for table in TABLES:
         for spec in POLICIES[table]:
             connection.execute(text(

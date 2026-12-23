@@ -53,7 +53,7 @@ from pydantic import (
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.audit.recorder import record_event
+from app.audit.recorder import record
 from app.auth.dependencies import (
     RequestDB,
     require_org_member,
@@ -243,10 +243,11 @@ def create_project(
             status_code=404,
             detail={"code": "not_found", "message": "No such client."},
         ) from error
-    record_event(
+    record(
         session,
         organisation_id=principal.organisation_id,
         project_id=project.id,
+        actor_type="org_member",
         actor_user_id=principal.user_id,
         action="project.created",
         object_type="project",
@@ -390,10 +391,11 @@ def update_project(
         changed.append("status")
     details["fields"] = ",".join(sorted(changed))
     session.flush()
-    record_event(
+    record(
         session,
         organisation_id=principal.organisation_id,
         project_id=project.id,
+        actor_type="org_member",
         actor_user_id=principal.user_id,
         action="project.updated",
         object_type="project",

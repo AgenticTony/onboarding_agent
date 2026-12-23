@@ -20,7 +20,7 @@ refuses it, not a remembered ``WHERE``.
 
 Registry contract: like every module, idempotent, a documented no-op
 on any non-PostgreSQL dialect, and applied by the migration that
-owns the table (0010) and by the test bootstrap. It runs after the
+owns the table (0011) and by the test bootstrap. It runs after the
 member module, whose ``portal_rls`` helpers these policies call.
 """
 
@@ -267,7 +267,7 @@ def apply(connection: Connection) -> None:
 
     On any non-PostgreSQL dialect — SQLite has no row-level
     security — this is a documented no-op that changes nothing. The
-    table belongs to migration 0010; before that revision exists it
+    table belongs to migration 0011; before that revision exists it
     does not, and this module applies nothing.
 
     Args:
@@ -288,7 +288,7 @@ def apply(connection: Connection) -> None:
 def remove(connection: Connection) -> None:
     """Undo this module: policies, grants.
 
-    The 0010 downgrade: every policy this module owns is dropped and
+    The 0011 downgrade: every policy this module owns is dropped and
     the DML grants return to fail-closed, before the migration drops
     the table itself. On any non-PostgreSQL dialect this is a
     documented no-op.
