@@ -15,7 +15,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from sqlalchemy import MetaData, create_engine
+from sqlalchemy import MetaData
 
 from alembic import context
 
@@ -76,9 +76,14 @@ def run_migrations_online() -> None:
 
     A connection handed in through the configuration's ``attributes``
     (the documented programmatic pattern) is used as-is, its transaction
-    owned by the caller; otherwise an engine is created from the
-    resolved URL and disposed afterwards.
+    owned by the caller; otherwise an engine comes from the
+    application's one engine builder — a failed migration never prints
+    the values its statement carried — and is disposed afterwards. It
+    is built from the URL and nothing else, so its pool and its
+    transaction settings are what SQLAlchemy gives by default.
     """
+    from app.core.database import create_engine_hiding_parameters
+
     connectable = context.config.attributes.get("connection")
     if connectable is not None:
         context.configure(
@@ -87,7 +92,7 @@ def run_migrations_online() -> None:
         with context.begin_transaction():
             context.run_migrations()
         return
-    engine = create_engine(_database_url())
+    engine = create_engine_hiding_parameters(_database_url())
     try:
         with engine.connect() as connection:
             context.configure(
