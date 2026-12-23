@@ -1154,13 +1154,16 @@ _PRINCIPAL_DEPENDENCIES = (
     "get_current_principal", "get_request_db", "get_verified_subject",
 )
 
-#: The one route that is anonymous by design: WO-07's preview shows
-#: what a link opens before any sign-in exists (AC-1). It takes
-#: identity from nowhere — the point of the scan — so it is exempted
-#: by module and handler name, and a stale exemption (a handler that
-#: no longer exists) fails the scan too.
+#: The two routes that are anonymous by design: WO-07's preview shows
+#: what a link opens before any sign-in exists (AC-1), and WO-10's
+#: address route tells the server that signs a client in where to send
+#: the code (AC-7). Both take identity from nowhere — the point of the
+#: scan — so they are exempted by module and handler name, and a stale
+#: exemption (a handler that no longer exists) fails the scan too.
 _ANONYMOUS_HANDLERS: dict[str, frozenset[str]] = {
-    "invitations.py": frozenset({"preview_invitation"}),
+    "invitations.py": frozenset({
+        "preview_invitation", "invitation_address",
+    }),
 }
 
 

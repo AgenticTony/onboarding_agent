@@ -18,7 +18,7 @@
 import { getDictionary } from "@/i18n";
 import { errorResponse, newRequestId } from "./errors";
 import { checkOrigin } from "./origin";
-import { allowlistMatches, BRIDGE_PASSTHROUGH_RESPONSE_HEADERS } from "./bridge-allowlist";
+import { allowlistEntryFor, BRIDGE_PASSTHROUGH_RESPONSE_HEADERS } from "./bridge-allowlist";
 import { readSession, SessionUnverifiableError } from "@/lib/auth/session";
 import type { SupabaseCookieAdapter } from "@/lib/supabase/client";
 import { apiBaseUrl, bridgeSecret, SupabaseSettingsError, type Env } from "@/lib/utils/settings";
@@ -65,7 +65,8 @@ export async function bridgeRequest(call: BridgeCall, deps: BridgeDeps): Promise
   if (segments === null) {
     return errorResponse(404, "not_found", copy.notFound);
   }
-  if (!allowlistMatches(method, segments)) {
+  const entry = allowlistEntryFor(method, segments);
+  if (entry === null) {
     return errorResponse(404, "not_found", copy.notFound);
   }
 
@@ -78,19 +79,24 @@ export async function bridgeRequest(call: BridgeCall, deps: BridgeDeps): Promise
   //    request; a session that cannot be used (expired, revoked, tampered)
   //    is the same 401, never a 500. A misconfigured deployment is a 503,
   //    not "no session": the caller is signed in, the service is broken.
-  let session: { accessToken: string } | null;
-  try {
-    session = await readSession(deps.adapter, { fetch: deps.fetch });
-  } catch (error) {
-    if (error instanceof SupabaseSettingsError || error instanceof SessionUnverifiableError) {
-      // A deployment fault or a key-set outage: the caller may well be
-      // signed in, so the answer is 503, never "no session".
-      return errorResponse(503, "service_unavailable", copy.misconfigured);
+  //    The one anonymous entry (WO-10: the invitation preview, which
+  //    happens before any sign-in exists) skips the session read entirely
+  //    — it attaches no token, and a broken session cookie cannot break it.
+  let session: { accessToken: string } | null = null;
+  if (entry.anonymous !== true) {
+    try {
+      session = await readSession(deps.adapter, { fetch: deps.fetch });
+    } catch (error) {
+      if (error instanceof SupabaseSettingsError || error instanceof SessionUnverifiableError) {
+        // A deployment fault or a key-set outage: the caller may well be
+        // signed in, so the answer is 503, never "no session".
+        return errorResponse(503, "service_unavailable", copy.misconfigured);
+      }
+      throw error;
     }
-    throw error;
-  }
-  if (session === null) {
-    return errorResponse(401, "unauthorized", copy.noSession);
+    if (session === null) {
+      return errorResponse(401, "unauthorized", copy.noSession);
+    }
   }
 
   // 4. The upstream URL: the setting's base plus the normalised path. The
@@ -101,7 +107,9 @@ export async function bridgeRequest(call: BridgeCall, deps: BridgeDeps): Promise
   headers.set("accept", call.headers.get("accept") ?? "application/json");
   const contentType = call.headers.get("content-type");
   if (contentType !== null) headers.set("content-type", contentType);
-  headers.set("authorization", `Bearer ${session.accessToken}`); // i18n-ok: HTTP authorization scheme token, not copy
+  if (session !== null) {
+    headers.set("authorization", `Bearer ${session.accessToken}`); // i18n-ok: HTTP authorization scheme token, not copy
+  }
 
   // 5. The client address Vercel vouches for, and the secret that makes
   //    the backend believe it. `x-vercel-forwarded-for` is the copy a

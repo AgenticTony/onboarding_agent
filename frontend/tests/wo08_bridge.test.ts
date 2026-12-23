@@ -573,9 +573,19 @@ test("the allowlist is typed data in one file, and the test names every route", 
     { method: "GET", segments: ["v1", "admin", "projects", ":id", "invitations"] },
     { method: "POST", segments: ["v1", "admin", "projects", ":id", "invitations"] },
     { method: "POST", segments: ["v1", "admin", "projects", ":id", "invitations", ":id", "revoke"] },
+    // WO-10: the invitation page calls these. The preview is the one
+    // anonymous route — it happens before any sign-in — and it carries
+    // the marker that says so; the other two need a session. The address
+    // route is deliberately absent: it never goes through the bridge.
+    { method: "POST", segments: ["v1", "invitations", "preview"], anonymous: true },
+    { method: "POST", segments: ["v1", "invitations", "accept"] },
+    { method: "POST", segments: ["v1", "consents"] },
   ]);
   assert.equal(allowlistMatches("GET", ["v1", "auth", "me"]), true);
   assert.equal(allowlistMatches("GET", ["v1", "admin", "projects", "11111111-1111-4111-8111-111111111111"]), true);
   assert.equal(allowlistMatches("POST", ["v1", "admin", "projects", "id-1", "invitations", "id-2", "revoke"]), true);
+  assert.equal(allowlistMatches("POST", ["v1", "invitations", "preview"]), true);
+  assert.equal(allowlistMatches("POST", ["v1", "invitations", "address"]), false, "the address route must never be bridged");
+  assert.equal(allowlistMatches("GET", ["v1", "invitations", "preview"]), false);
   assert.equal(allowlistMatches("PUT", ["v1", "auth", "me"]), false);
 });

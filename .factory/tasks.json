@@ -1178,6 +1178,7 @@
           "frontend/src/app/api/auth/**",
           "backend/app/api/v1/invitations.py",
           "backend/tests/test_wo10.py",
+          "backend/tests/test_wo05.py",
           "README.md"
         ]
       },
