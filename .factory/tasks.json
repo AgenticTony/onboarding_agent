@@ -4115,7 +4115,8 @@
       "status": "draft",
       "depends_on": [
         "WO-31",
-        "WO-33"
+        "WO-33",
+        "WO-48"
       ],
       "risk": [],
       "gates": {
@@ -5131,6 +5132,238 @@
         "max_turns": 80,
         "wall_clock_min": 60
       },
+      "attempts": [],
+      "links": {}
+    },
+    {
+      "id": "WO-48",
+      "title": "Model restriction before the first model call",
+      "source": "BUILD-ORDER.md#wo-48--model-restriction-before-the-first-model-call",
+      "kind": "build",
+      "priority": "P1",
+      "status": "draft",
+      "depends_on": [
+        "WO-06",
+        "WO-12",
+        "WO-14",
+        "WO-15"
+      ],
+      "risk": [
+        "privacy",
+        "safety",
+        "external_service",
+        "rls",
+        "migration"
+      ],
+      "gates": {
+        "spec_approval": true,
+        "merge": "human",
+        "deploy": "human"
+      },
+      "scope": {
+        "paths": [
+          "backend/app/llm/**",
+          "backend/app/projects/**",
+          "backend/app/api/v1/admin_projects.py",
+          "backend/app/api/v1/projects.py",
+          "backend/app/api/v1/sessions.py",
+          "backend/app/interview/**",
+          "backend/app/jobs/**",
+          "backend/app/models/tenants.py",
+          "backend/app/models/ai_calls.py",
+          "backend/app/models/__init__.py",
+          "backend/app/core/rls/**",
+          "backend/app/core/config.py",
+          "backend/alembic/**",
+          "backend/tests/**",
+          "frontend/src/app/admin/**",
+          "frontend/src/app/p/**",
+          "frontend/src/components/admin/**",
+          "frontend/src/components/interview/**",
+          "frontend/src/i18n/**",
+          "frontend/tests/**",
+          "backend/.env.example",
+          "README.md"
+        ]
+      },
+      "acceptance": [
+        {
+          "id": "AC-1",
+          "text": "A project records its client's model restriction (`none`, `no_china`, `contained` or `eu_only`), unset by default, set and changed only by an organisation owner through the admin API; every change stores who made it, when, and the previous value, and a client can read their project's restriction but never set it.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo48.py::test_ac_1"
+          }
+        },
+        {
+          "id": "AC-2",
+          "text": "Every model call for a project is refused before any request is sent, with the typed error `LLMRestrictionUnmetError` and an `ai_calls` row with outcome `restriction_unmet` and no content, when the project's restriction is unset or the configured provider and inference geography cannot honour it. A call with no project is refused the same way unless its purpose is on a closed list of project-free purposes, which is empty in this order.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo48.py::test_ac_2"
+          }
+        },
+        {
+          "id": "AC-3",
+          "text": "Which provider and inference geography honours which restriction is one table in `backend/app/llm/`: the `anthropic` provider with `inference_geo` `us` or `global` honours `none` and `no_china`, and nothing honours `contained` or `eu_only` until an in-region provider is added to it. The request pins `inference_geo` from settings, and a response whose `usage.inference_geo` is outside that table's allowed set for the project is discarded (nothing parsed, stored or streamed) and the call fails with the same typed error.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo48.py::test_ac_3"
+          }
+        },
+        {
+          "id": "AC-4",
+          "text": "The interview cannot start without an honoured restriction: starting or resuming a session (`POST /api/v1/projects/{id}/sessions`) answers 409 `model_restriction_unmet`, and the admin project endpoint carries the reason. A queued job for such a project (extraction, document grounding) fails with the same reason and is not retried.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo48.py::test_ac_4"
+          }
+        },
+        {
+          "id": "AC-5",
+          "text": "The Anthropic workspace's allowed inference geographies are set to exactly the geographies the table in AC-3 lists, so a request outside them is refused by the provider as well as by the portal.",
+          "check": {
+            "type": "manual"
+          }
+        },
+        {
+          "id": "AC-6",
+          "text": "The screens say why nothing starts: when the session route answers 409 `model_restriction_unmet`, the interview screen shows the client a plain message that the organisation will be in touch, and the admin project view names the reason.",
+          "check": {
+            "type": "command",
+            "ref": "cd frontend && node --import tsx --test tests/wo48_restriction.test.ts",
+            "expect": "exit 0"
+          }
+        }
+      ],
+      "out_of_scope": [
+        "No in-region provider: adding one (for example a model hosted in an EU region) is its own order, decided by the owner, and only then does `contained` or `eu_only` become servable.",
+        "The handover package carrying the restriction to the factory belongs to WO-25.",
+        "No legal assessment of any provider's terms: the owner makes that."
+      ],
+      "owner_steps": [
+        {
+          "text": "Set the Anthropic workspace's allowed inference geographies to exactly the geographies the table in AC-3 lists, and record the setting.",
+          "done": false
+        }
+      ],
+      "budget": {
+        "size": "M",
+        "max_attempts": 3,
+        "max_turns": 200,
+        "wall_clock_min": 150
+      },
+      "attempts": [],
+      "links": {}
+    },
+    {
+      "id": "WO-49",
+      "title": "Claude on Amazon Bedrock in the EU as a second provider",
+      "source": "BUILD-ORDER.md#wo-49--claude-on-amazon-bedrock-in-the-eu-as-a-second-provider",
+      "kind": "build",
+      "priority": "P1",
+      "status": "draft",
+      "depends_on": [
+        "WO-12",
+        "WO-48"
+      ],
+      "risk": [
+        "external_service",
+        "privacy",
+        "new_dependency"
+      ],
+      "gates": {
+        "spec_approval": true,
+        "merge": "human",
+        "deploy": "human"
+      },
+      "scope": {
+        "paths": [
+          "backend/app/llm/**",
+          "backend/app/core/config.py",
+          "backend/app/models/ai_calls.py",
+          "backend/app/models/__init__.py",
+          "backend/alembic/**",
+          "backend/tests/**",
+          "backend/requirements*",
+          "backend/.env.example",
+          "legal/**",
+          "README.md",
+          "DECISIONS.md"
+        ]
+      },
+      "acceptance": [
+        {
+          "id": "AC-1",
+          "text": "A `bedrock` provider implements the existing `LLMClient` protocol through the official Anthropic Python SDK's `AnthropicBedrock` client on the `bedrock-runtime` endpoint, for every purpose in the registry; boot refuses when a purpose needs a feature that endpoint does not support, naming the purpose and the feature.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo49.py::test_ac_1"
+          }
+        },
+        {
+          "id": "AC-2",
+          "text": "The AWS Region and every purpose's model id come from settings, and boot refuses unless the Region is one of `eu-central-1`, `eu-north-1`, `eu-south-1`, `eu-south-2`, `eu-west-1` and `eu-west-3` and every model id is an `eu.` geographic inference profile or a single-Region profile in that Region; a `global.` or `us.` id, `eu-west-2` (London), `eu-central-2` (Zurich), or any other Region, is refused, one test each. AWS credentials keep their own variable names, are read only by the provider, and never reach a log line, an error message or an `ai_calls` row.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo49.py::test_ac_2"
+          }
+        },
+        {
+          "id": "AC-3",
+          "text": "WO-48's restriction table gains the row: `bedrock` with an EU Region and EU model ids honours `none`, `no_china` and `eu_only`; `contained` stays unhonoured. Each `ai_calls` row for the provider records the provider, the Region and the model id, and the pricing table carries the provider's regional prices, premium included, so WO-12's spend guards hold.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo49.py::test_ac_3"
+          }
+        },
+        {
+          "id": "AC-4",
+          "text": "The provider is chosen per project: a call for a project whose restriction only the EU provider honours goes to it, every other project keeps the default provider, and with no EU provider configured WO-48's refusal stands unchanged. A test drives one project of each kind in the same process.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo49.py::test_ac_4"
+          }
+        },
+        {
+          "id": "AC-5",
+          "text": "The tests are hermetic: recorded Bedrock-shaped responses with the transport stubbed, one test each for success, structured output, refusal, malformed output, throttling then success, and an access-denied error; a live smoke test behind `PORTAL_RUN_BEDROCK_SMOKE=1` is skipped by default and never runs in CI.",
+          "check": {
+            "type": "test",
+            "ref": "backend/tests/test_wo49.py::test_ac_5"
+          }
+        },
+        {
+          "id": "AC-6",
+          "text": "In the chosen EU Region the owner enables access to the chosen Claude models, confirms that the `eu.` (or single-Region) model ids exist for each one, runs the live smoke test once per purpose and records the Region, the model ids and the cost, and adds AWS to the sub-processor register with the terms that cover client data.",
+          "check": {
+            "type": "manual"
+          }
+        }
+      ],
+      "out_of_scope": [
+        "No Vertex AI, Mistral or self-hosted model: each would be its own order, decided by the owner.",
+        "No provider that serves `contained`; that needs a decision on what a client means by it.",
+        "The Software Factory's own EU path is its work order F-120, not this one."
+      ],
+      "owner_steps": [
+        {
+          "text": "In the chosen EU Region, enable access to the chosen Claude models, confirm the `eu.` or single-Region model ids exist for each, run the live smoke test once per purpose and record the Region, model ids and cost, and add AWS to the sub-processor register with the terms that cover client data.",
+          "done": false
+        }
+      ],
+      "budget": {
+        "size": "M",
+        "max_attempts": 3,
+        "max_turns": 200,
+        "wall_clock_min": 150
+      },
+      "dependencies": [
+        {
+          "ecosystem": "pypi",
+          "name": "boto3"
+        }
+      ],
       "attempts": [],
       "links": {}
     }
