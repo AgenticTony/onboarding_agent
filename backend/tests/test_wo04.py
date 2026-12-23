@@ -2959,3 +2959,621 @@ def test_tenant_foreign_keys_on_postgres() -> None:
             transaction.rollback()  # the seed never lands
     finally:
         engine.dispose()
+
+
+# ----------------------------------------------------------------------
+# A failed statement's values never reach a log line
+# ----------------------------------------------------------------------
+#
+# Invariant 8 forbids personal data in logs. A statement that fails — a
+# client's message, an invitation's address — must not write the row it
+# carried into a log record's message or traceback, on either database,
+# through any engine the application builds. The tests below hold the
+# three surfaces of that promise — the engine, the engine's own logging
+# and a route's 500 — and then that no second engine is ever built
+# without it. Their imports sit inside the functions, like every other
+# test in this module.
+
+#: The value every test in this section looks for in a log record:
+#: invented, unlike any other fixture in the suite, and long enough that
+#: no honest message holds it by accident.
+LOG_LEAK_VALUE = "quayside-lantern-4c7e-91f3"
+LOG_LEAK_EMAIL = f"{LOG_LEAK_VALUE}@example.com"
+
+#: The scratch table's insert, on both databases.
+_LOG_PROBE_INSERT = (
+    "INSERT INTO wo04_log_probe (id, note, email)"
+    " VALUES (:id, :note, :email)")
+
+#: Two routines for the Postgres leg: one raises a message it builds from
+#: the statement's value, the other a static explanation with a stated
+#: SQLSTATE — the shape of the row-level-security guard triggers in
+#: ``app/core/rls/discovery_policies.py``.
+_LOG_PROBE_RAISE = """
+CREATE OR REPLACE FUNCTION wo04_log_probe_raise(value text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'refused value: %', value;
+END $$"""
+_LOG_PROBE_GUARD = """
+CREATE OR REPLACE FUNCTION wo04_log_probe_guard()
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'a project member may change only the'
+                   ' confirmation columns of a requirement'
+        USING ERRCODE = '42501';
+END $$"""
+
+
+def _traceback_text(error: BaseException) -> str:
+    """Return the traceback a logging formatter writes for *error*.
+
+    The chain included: an exception raised ``from`` another prints the
+    cause's own text, so a cause is searched as well as the error.
+
+    Args:
+        error: The exception a log record carries.
+
+    Returns:
+        What ``JsonFormatter`` writes under ``exception``.
+    """
+    import logging
+
+    return logging.Formatter().formatException(
+        (type(error), error, error.__traceback__))
+
+
+def _texts_a_log_can_carry(error: BaseException) -> list[str]:
+    """Return every text a log record can hold for *error*.
+
+    Two forms, because the application wraps: the error itself, and the
+    same error chained under a later one. The rate limiter raises
+    ``RateLimiterUnavailable`` from the database error, and there the
+    outer error's text is clean while only the chained traceback shows
+    the inner one.
+
+    Args:
+        error: The exception that reached a handler.
+
+    Returns:
+        The error's text, its formatted traceback, and the traceback of
+        a later error raised from it.
+    """
+    try:
+        raise RuntimeError("the state could not be written") from error
+    except RuntimeError as wrapped:
+        chained = _traceback_text(wrapped)
+    return [str(error), _traceback_text(error), chained]
+
+
+def _assert_no_statement_values(texts: list[str], what: str) -> None:
+    """Fail when a text a log can carry holds a statement's values.
+
+    Args:
+        texts: The forms to search.
+        what: The failure being searched, for the assertion's message.
+    """
+    for form in texts:
+        offending = [
+            line for line in form.splitlines()
+            if LOG_LEAK_VALUE in line or "parameters:" in line
+        ]
+        assert not offending, f"{what} reached a log record: {offending}"
+
+
+def test_failed_statement_hides_its_values() -> None:
+    """A failed statement's error carries no bound value, on either database.
+
+    Through the engine the application's own factory builds, a real
+    statement fails three ways with a value nobody could mistake bound
+    to it: a unique violation, a not-null violation and a check
+    constraint. Neither the error's text nor the traceback a logging
+    formatter writes for it — alone or chained under a later error —
+    holds the value or a ``parameters:`` section, while the SQL text and
+    the error's type stay, and the driver error keeps its SQLSTATE and
+    the diagnostics callers read.
+
+    On Postgres, where the driver's message carries the server's own
+    lines, the same holds for a value the server cannot parse (its
+    message quotes the value), for a routine that raises a message built
+    from the value, and for a NUL the driver refuses on its way to the
+    server; and a routine that raises a static explanation with a
+    stated SQLSTATE — the guard triggers' shape — keeps that
+    explanation.
+    """
+    import sqlite3
+
+    from sqlalchemy.exc import DataError
+
+    from app.core import database
+
+    database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+    engine = database.get_engine()
+    postgres = engine.dialect.name == "postgresql"
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("DROP TABLE IF EXISTS wo04_log_probe"))
+            connection.execute(text(
+                "CREATE TABLE wo04_log_probe (id INTEGER PRIMARY KEY,"
+                " note TEXT NOT NULL, email TEXT UNIQUE, ident UUID,"
+                " CHECK (id > 0))"))
+            connection.execute(text(
+                "INSERT INTO wo04_log_probe (id, note, email)"
+                " VALUES (1, 'first', :email)"), {"email": LOG_LEAK_EMAIL})
+
+        for what, values, sqlstate, named in (
+            ("a unique violation",
+             {"id": 2, "note": "second", "email": LOG_LEAK_EMAIL},
+             "23505", ("constraint_name", "wo04_log_probe_email_key")),
+            ("a not-null violation",
+             {"id": 4, "note": None, "email": f"second.{LOG_LEAK_EMAIL}"},
+             "23502", ("column_name", "note")),
+            ("a check constraint",
+             {"id": -1, "note": LOG_LEAK_VALUE, "email": None},
+             "23514", ("constraint_name", "wo04_log_probe_id_check")),
+        ):
+            with (
+                pytest.raises(IntegrityError) as caught,
+                engine.begin() as connection,
+            ):
+                connection.execute(text(_LOG_PROBE_INSERT), values)
+            error = caught.value
+            _assert_no_statement_values(
+                _texts_a_log_can_carry(error), what)
+            # the failure stays diagnosable: the statement's SQL is kept
+            assert type(error) is IntegrityError
+            assert "[SQL: INSERT INTO wo04_log_probe" in str(error)
+            if postgres:
+                # the text changed and nothing else: the driver error
+                # keeps its SQLSTATE and the diagnostics a caller reads
+                assert error.orig.sqlstate == sqlstate
+                assert getattr(error.orig.diag, named[0]) == named[1]
+                # the server's secondary lines are gone, not left empty
+                assert "DETAIL" not in str(error)
+            else:
+                # SQLite's own messages carry no value: left as they are
+                assert type(error.orig) is sqlite3.IntegrityError
+                assert "constraint failed" in str(error.orig)
+
+        if postgres:
+            # the server quotes a value it cannot parse in its own message
+            with (
+                pytest.raises(DataError) as caught,
+                engine.begin() as connection,
+            ):
+                connection.execute(text(
+                    "INSERT INTO wo04_log_probe (id, note, ident)"
+                    " VALUES (5, 'fifth', :ident)"),
+                    {"ident": LOG_LEAK_VALUE})
+            error = caught.value
+            _assert_no_statement_values(
+                _texts_a_log_can_carry(error),
+                "a value the server cannot parse")
+            assert error.orig.diag.sqlstate == "22P02"
+            # the code stays in the log: the message is what goes
+            assert "22P02" in str(error)
+
+            with engine.begin() as connection:
+                connection.execute(text(_LOG_PROBE_RAISE))
+                connection.execute(text(_LOG_PROBE_GUARD))
+            with (
+                pytest.raises(DBAPIError) as caught,
+                engine.begin() as connection,
+            ):
+                connection.execute(
+                    text("SELECT wo04_log_probe_raise(:value)"),
+                    {"value": LOG_LEAK_VALUE})
+            error = caught.value
+            _assert_no_statement_values(
+                _texts_a_log_can_carry(error), "a routine's message")
+            assert error.orig.diag.sqlstate == "P0001"
+            assert "P0001" in str(error)
+
+            # a routine stating its SQLSTATE keeps its explanation; only
+            # the server's context line goes
+            with (
+                pytest.raises(DBAPIError) as caught,
+                engine.begin() as connection,
+            ):
+                connection.execute(text("SELECT wo04_log_probe_guard()"))
+            error = caught.value
+            assert error.orig.diag.sqlstate == "42501"
+            assert ("a project member may change only the"
+                    " confirmation columns") in str(error)
+            assert "CONTEXT" not in _traceback_text(error)
+
+            # a NUL the driver refuses: its own message names the fault
+            with (
+                pytest.raises(DataError) as caught,
+                engine.begin() as connection,
+            ):
+                connection.execute(text(
+                    "INSERT INTO wo04_log_probe (id, note)"
+                    " VALUES (6, :note)"),
+                    {"note": f"client words {LOG_LEAK_VALUE}\x00 tail"})
+            error = caught.value
+            _assert_no_statement_values(
+                _texts_a_log_can_carry(error), "a NUL in a text value")
+            assert "NUL" in str(error)
+    finally:
+        with engine.begin() as connection:
+            if postgres:
+                connection.execute(text(
+                    "DROP FUNCTION IF EXISTS wo04_log_probe_guard()"))
+                connection.execute(text(
+                    "DROP FUNCTION IF EXISTS wo04_log_probe_raise(text)"))
+            connection.execute(text("DROP TABLE IF EXISTS wo04_log_probe"))
+        database.reset_engine()
+        database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+
+
+def test_engine_log_lines_hide_statement_values(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """The engine's own log lines carry no statement value.
+
+    SQLAlchemy's engine logs every statement it runs together with an
+    excerpt of the bound parameters whenever its logger is enabled —
+    what ``echo=True`` does, and what a logging configuration can do to
+    the process's engine. Through the application's engine the
+    parameter line carries no value: with ``sqlalchemy.engine`` at
+    INFO, a statement that binds the value logs its SQL text and
+    neither the value nor a parameter excerpt.
+    """
+    import logging
+
+    from app.core import database
+
+    database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+    try:
+        caplog.clear()
+        with (
+            caplog.at_level(logging.INFO, logger="sqlalchemy.engine"),
+            database.get_engine().connect() as connection,
+        ):
+            connection.execute(text("SELECT :value AS probe"),
+                               {"value": LOG_LEAK_VALUE})
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(message.startswith("SELECT") for message in messages), (
+            "the engine logged no statement: the echo path was not"
+            " exercised")
+        # the parameter line follows every statement, on the same logger
+        assert any(message.startswith("[") for message in messages), (
+            "the engine logged no parameter line: the echo path was not"
+            " exercised")
+        assert not any(LOG_LEAK_VALUE in message for message in messages), (
+            "the engine's own log line carries a statement's value")
+    finally:
+        database.reset_engine()
+        database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+
+
+@dataclasses.dataclass(frozen=True)
+class _LogRouteWorld:
+    """One organisation, its analyst and one project to invite into."""
+
+    organisation_id: uuid.UUID
+    analyst_id: uuid.UUID
+    project_id: uuid.UUID
+
+
+def _enter_log_route_world(tmp_path: Path) -> _LogRouteWorld:
+    """Prepare the database and seed one organisation with an analyst.
+
+    The suite's database on the Postgres leg, migrated to head; a
+    throwaway file on the SQLite leg, created from the models — the
+    request path runs on worker threads, and an in-memory SQLite
+    database is one database per thread.
+
+    Args:
+        tmp_path: The test's directory, for the SQLite file.
+
+    Returns:
+        The seeded world's ids.
+    """
+    from app.core import database
+    from app.models import Base, Client, Organisation, OrgMember, Project
+
+    url = (
+        the_bootstrap.TEST_DATABASE_URL if the_bootstrap.IS_POSTGRES
+        else f"sqlite:///{tmp_path / 'wo04_log_route.db'}")
+    database.configure_database(url)
+    if the_bootstrap.IS_POSTGRES:
+        command.upgrade(_alembic_config(url), "head")
+    else:
+        Base.metadata.create_all(database.get_engine())
+    world = _LogRouteWorld(uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
+    with database.SessionLocal() as session:
+        session.add(Organisation(
+            id=world.organisation_id, name="Log probe",
+            slug=f"log-probe-{uuid.uuid4().hex}"))
+        session.flush()
+        client_id = uuid.uuid4()
+        session.add(Client(
+            id=client_id, organisation_id=world.organisation_id,
+            name="Log probe client"))
+        session.flush()
+        session.add(OrgMember(
+            id=uuid.uuid4(), organisation_id=world.organisation_id,
+            user_id=world.analyst_id, role="analyst"))
+        session.add(Project(
+            id=world.project_id, organisation_id=world.organisation_id,
+            client_id=client_id, title="Log probe project"))
+        session.commit()
+    return world
+
+
+def _leave_log_route_world(world: _LogRouteWorld) -> None:
+    """Delete the world's rows and hand the process back.
+
+    Args:
+        world: The world ``_enter_log_route_world`` seeded.
+    """
+    from sqlalchemy import delete
+
+    from app.core import database
+    from app.models import (
+        AuditEvent,
+        Client,
+        Invitation,
+        Organisation,
+        OrgMember,
+        Project,
+    )
+
+    with database.SessionLocal() as session:
+        for model in (AuditEvent, Invitation, Project, OrgMember, Client):
+            session.execute(delete(model).where(
+                model.organisation_id == world.organisation_id))
+        session.execute(delete(Organisation).where(
+            Organisation.id == world.organisation_id))
+        session.commit()
+    database.reset_engine()
+    database.configure_database(the_bootstrap.TEST_DATABASE_URL)
+
+
+def _client_verified_as(user_id: uuid.UUID) -> the_bootstrap.TestClient:
+    """Return a client for the factory app whose verified subject is *user_id*.
+
+    Token verification is the one dependency replaced: the subject is
+    handed to the principal resolver directly, and everything after it
+    — the membership rows, the request session, row-level security — is
+    the application's own.
+
+    Args:
+        user_id: The subject the dependencies see as verified.
+
+    Returns:
+        A client that answers 500s instead of re-raising them.
+    """
+    from app.auth import dependencies
+    from app.main import create_app
+
+    application = create_app()
+    application.dependency_overrides[
+        dependencies.get_verified_subject] = lambda: user_id
+    return the_bootstrap.TestClient(
+        application, raise_server_exceptions=False)
+
+
+def _invitation_insert_failure(
+        error_class: type[Exception]) -> Callable[..., None]:
+    """Return a listener that fails the invitation insert at the driver.
+
+    A ``before_cursor_execute`` listener: every other statement runs,
+    and the one statement that carries the address dies with a real
+    ``OperationalError`` — the class a dropped connection, a cancelled
+    statement or a lock timeout arrives as — so the error takes the
+    engine's own path from the cursor to the handler.
+
+    Args:
+        error_class: The dialect's own operational error.
+
+    Returns:
+        The listener.
+    """
+    def fail_insert(
+            connection: object, cursor: object, statement: str,
+            parameters: object, context: object, executemany: bool) -> None:
+        """Raise at the invitation insert; let every other statement run.
+
+        Args:
+            connection: The connection the statement runs on, unused.
+            cursor: The cursor, unused.
+            statement: The statement about to run.
+            parameters: Its bound values, unused.
+            context: The execution context, unused.
+            executemany: Whether it is a batch, unused.
+        """
+        if statement.lstrip().upper().startswith("INSERT INTO INVITATIONS"):
+            raise error_class("forced: the statement failed")
+
+    return fail_insert
+
+
+def test_insert_failure_logs_no_row_values(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture,
+        log_capture: the_bootstrap.CaptureHandler) -> None:
+    """The application's own path: a failed insert logs the failure, not the row.
+
+    Through the invitation route, with a database error forced at the
+    invitation's insert while the request carries an invented address.
+    The route answers 500 and the handler writes the line that says a
+    failure happened — ``unhandled exception`` at ERROR with its
+    traceback — and no record's message or traceback, in ``caplog`` or
+    in the JSON line production would write, carries the address or a
+    ``parameters:`` section. The traceback still names the statement and
+    the fault, and the same request succeeds once the fault is gone.
+    """
+    import json
+    import logging
+
+    from sqlalchemy import event
+
+    from app.core import database
+    from app.core.config import get_settings
+
+    world = _enter_log_route_world(tmp_path)
+    engine = database.get_engine()
+    fail_insert = _invitation_insert_failure(
+        engine.dialect.dbapi.OperationalError)
+    event.listen(engine, "before_cursor_execute", fail_insert)
+    saved_base = os.environ.get("PORTAL_INVITATION_URL_BASE")
+    os.environ["PORTAL_INVITATION_URL_BASE"] = "https://portal.example.com"
+    get_settings.cache_clear()
+    try:
+        client = _client_verified_as(world.analyst_id)
+        path = f"/api/v1/admin/projects/{world.project_id}/invitations"
+        caplog.clear()
+        log_capture.lines.clear()
+        response = client.post(path, json={"email": LOG_LEAK_EMAIL})
+        assert response.status_code == 500, response.text
+        assert response.json() == {
+            "error": {
+                "code": "internal_error",
+                "message": "Internal server error.",
+            },
+            "request_id": response.headers["X-Request-Id"],
+        }
+        assert LOG_LEAK_VALUE not in response.text
+
+        # the line that says a failure happened is still written
+        failures = [
+            record for record in caplog.records
+            if record.getMessage() == "unhandled exception"]
+        assert [record.levelno for record in failures] == [logging.ERROR]
+        assert [record.name for record in failures] == ["app.main"]
+        texts: list[str] = []
+        for record in caplog.records:
+            texts.append(record.getMessage())
+            if record.exc_info:
+                texts.append(
+                    logging.Formatter().formatException(record.exc_info))
+        _assert_no_statement_values(texts, "the failed invitation insert")
+        failure_text = logging.Formatter().formatException(
+            failures[0].exc_info)
+        assert "INSERT INTO invitations" in failure_text
+        assert "forced: the statement failed" in failure_text
+
+        # the JSON line production would write: the same traceback,
+        # under ``exception``, and the same silence
+        error_lines = [
+            line for line in log_capture.lines
+            if json.loads(line)["level"] == "ERROR"]
+        assert len(error_lines) == 1, log_capture.lines
+        written = json.loads(error_lines[0])
+        assert written["message"] == "unhandled exception"
+        assert "INSERT INTO invitations" in written["exception"]
+        _assert_no_statement_values(error_lines, "the failed invitation")
+
+        # the control: the fault gone, the same request is answered 201
+        event.remove(engine, "before_cursor_execute", fail_insert)
+        response = client.post(path, json={"email": LOG_LEAK_EMAIL})
+        assert response.status_code == 201, response.text
+        assert response.json()["email"] == LOG_LEAK_EMAIL
+    finally:
+        if event.contains(engine, "before_cursor_execute", fail_insert):
+            event.remove(engine, "before_cursor_execute", fail_insert)
+        if saved_base is None:
+            os.environ.pop("PORTAL_INVITATION_URL_BASE", None)
+        else:
+            os.environ["PORTAL_INVITATION_URL_BASE"] = saved_base
+        get_settings.cache_clear()
+        _leave_log_route_world(world)
+
+
+def test_every_application_engine_hides_statement_values() -> None:
+    """Every engine the application builds hides its statements' values.
+
+    Parsed, not text-matched, over ``backend/app``, ``backend/alembic``
+    and ``backend/scripts``: exactly one ``create_engine`` call exists,
+    in ``app/core/database.py``, and it passes ``hide_parameters=True``.
+    The process engine and the migration environment both come from
+    that builder, so a second engine cannot appear without the
+    protection — an engine built anywhere else, or this one built
+    without the flag, fails here.
+    """
+    sources = sorted((BACKEND / "app").rglob("*.py"))
+    sources += sorted((BACKEND / "alembic").rglob("*.py"))
+    sources += sorted((BACKEND / "scripts").rglob("*.py"))
+    offenders: list[str] = []
+    built: list[str] = []
+    for path in sources:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            is_builder = (
+                (isinstance(function, ast.Name)
+                 and function.id == "create_engine")
+                or (isinstance(function, ast.Attribute)
+                    and function.attr == "create_engine"))
+            if not is_builder:
+                continue
+            where = f"{path.relative_to(BACKEND)}:{node.lineno}"
+            built.append(where)
+            hidden = any(
+                keyword.arg == "hide_parameters"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in node.keywords)
+            if not hidden:
+                offenders.append(f"{where}: built without hide_parameters")
+            if str(path.relative_to(BACKEND)) != "app/core/database.py":
+                offenders.append(f"{where}: built outside app/core/database.py")
+    assert built, "no create_engine call found under the searched paths"
+    assert not offenders, (
+        "engines the application builds without hiding statement values:"
+        f" {offenders}")
+
+
+#: One migration, for a throwaway script location, that fails with a
+#: bound value: it inserts into a table that does not exist.
+_LOG_PROBE_REVISION = '''"""Fail with a bound value."""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "wo04_log_probe"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    """Insert into a table that does not exist."""
+    op.get_bind().execute(
+        sa.text("INSERT INTO wo04_no_such_table (note) VALUES (:note)"),
+        {"note": "quayside-lantern-4c7e-91f3"})
+'''
+
+
+def test_migration_environment_hides_statement_values(
+        tmp_path: Path) -> None:
+    """The migration environment's engine hides a failed statement's values.
+
+    A throwaway script location holds the repository's own ``env.py``
+    and one migration that inserts a value into a table that does not
+    exist. Running it fails, and the error's text and its formatted
+    traceback hold neither the value nor a ``parameters:`` section.
+    """
+    import shutil
+
+    script_dir = tmp_path / "alembic_log_probe"
+    (script_dir / "versions").mkdir(parents=True)
+    shutil.copy(
+        BACKEND / "alembic" / "env.py", script_dir / "env.py")
+    shutil.copy(
+        BACKEND / "alembic" / "script.py.mako",
+        script_dir / "script.py.mako")
+    (script_dir / "versions" / "wo04_log_probe.py").write_text(
+        _LOG_PROBE_REVISION, encoding="utf-8")
+    config = _alembic_config(f"sqlite:///{tmp_path / 'alembic_log_probe.db'}")
+    config.set_main_option("script_location", str(script_dir))
+
+    with pytest.raises(DBAPIError) as caught:
+        command.upgrade(config, "head")
+    error = caught.value
+    assert isinstance(error.orig, Exception)
+    assert "no such table: wo04_no_such_table" in str(error.orig)
+    _assert_no_statement_values(
+        _texts_a_log_can_carry(error), "a failed migration statement")
