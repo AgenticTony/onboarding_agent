@@ -36,7 +36,7 @@ Every document below owns exactly one question. If a fact belongs in two places 
 | Milestone | Name | Work orders | What it delivers |
 |---|---|---|---|
 | M0 | Foundations | WO-02 to WO-08 | Nothing a user would call a feature. Two deployable skeletons, tenant isolation enforced in the database, sign-in, the internal API, the invitation and the browser shell. |
-| M1 | Text-first discovery to approved handover | WO-09 to WO-34 | The whole journey by text: invitation, interview, documents, requirements with evidence, generated PRD, two-party approval and an exported handover package. Released when WO-34's steps are ticked. |
+| M1 | Text-first discovery to approved handover | WO-09 to WO-34, WO-48, WO-49 | The whole journey by text: invitation, interview, documents, requirements with evidence, generated PRD, two-party approval and an exported handover package. Released when WO-34's steps are ticked. |
 | M2 | Voice | WO-35 to WO-40 | The same interview by voice through LiveKit, with switching between voice and text. Released when WO-40's steps are ticked. |
 | M3 | Architecture recommendation and factory integration | WO-41 to WO-46 | An architecture document chosen from an approved catalogue, and submission of the approved package to the Software Factory. Released when WO-46's steps are ticked. |
 
@@ -82,7 +82,7 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-31** | [End-to-end tests](#wo-31--end-to-end-tests) | 4 | build | M1 | WO-24, WO-25, WO-30 | new_dependency, deploy | M | not started |
 | **WO-32** | [Model evaluation harness and success metrics](#wo-32--model-evaluation-harness-and-success-metrics) | 4 | build | M1 | WO-01, WO-21 | — | M | not started |
 | **WO-33** | [M1 documentation truth pass](#wo-33--m1-documentation-truth-pass) | 4 | docs | M1 | WO-25, WO-28, WO-30, WO-32 | — | S | not started |
-| **WO-34** | [M1 release gate](#wo-34--m1-release-gate) | 4 | owner_only | M1 | WO-31, WO-33 | — | S | pending |
+| **WO-34** | [M1 release gate](#wo-34--m1-release-gate) | 4 | owner_only | M1 | WO-31, WO-33, WO-48 | — | S | pending |
 | **WO-35** | [Voice spike and provider decision](#wo-35--voice-spike-and-provider-decision) | 5 | build | M2 | WO-15, WO-20, WO-32 | external_service, privacy, new_dependency | M | not started |
 | **WO-36** | [Voice session API and consent](#wo-36--voice-session-api-and-consent) | 5 | build | M2 | WO-14, WO-28, WO-35 | auth, privacy, external_service, rls, migration, new_dependency | M | not started |
 | **WO-37** | [Voice agent](#wo-37--voice-agent) | 5 | build | M2 | WO-35, WO-36 | external_service, new_dependency | M | not started |
@@ -96,6 +96,8 @@ Status is kept by hand in this table. A build order is `not started`, `in progre
 | **WO-45** | [Factory handover integration](#wo-45--factory-handover-integration) | 6 | build | M3 | WO-43, WO-44 | cross_repo, external_service, privacy, migration | M | not started |
 | **WO-46** | [M3 close-out](#wo-46--m3-close-out) | 6 | owner_only | M3 | WO-45 | — | S | pending |
 | **WO-47** | [Factory readiness for the remaining work orders](#wo-47--factory-readiness-for-the-remaining-work-orders) | 6 | owner_only | — | — | — | S | pending |
+| **WO-48** | [Model restriction before the first model call](#wo-48--model-restriction-before-the-first-model-call) | 2 | build | M1 | WO-06, WO-12, WO-14, WO-15 | privacy, safety, external_service, rls, migration | M | not started |
+| **WO-49** | [Claude on Amazon Bedrock in the EU as a second provider](#wo-49--claude-on-amazon-bedrock-in-the-eu-as-a-second-provider) | 4 | build | M1 | WO-12, WO-48 | external_service, privacy, new_dependency | M | not started |
 
 The dependency chain decides the order, and sessions run it in parallel where the next section allows. WO-02 and WO-03 start together; everything else follows its dependencies. WO-47 runs only on the factory path.
 
@@ -1181,7 +1183,7 @@ Owner steps (not buildable by a session):
 
 ### WO-34 — M1 release gate
 
-**Kind:** owner_only · **Milestone:** M1 · **Depends on:** WO-31, WO-33 · **Risk:** — · **Size:** S
+**Kind:** owner_only · **Milestone:** M1 · **Depends on:** WO-31, WO-33, WO-48 · **Risk:** — · **Size:** S
 
 Nothing here is buildable by a session. M1 is released when every step below is ticked, not when the build orders are merged.
 
@@ -1486,6 +1488,76 @@ Owner steps (not buildable by a session):
 3. `factory doctor` reports no violation for this project and `factory approve --profile` is recorded.
 4. Approve the next two or three contracts only, run `factory loop` once while watching, and merge or reject the pull requests yourself.
 
+
+### WO-48 — Model restriction before the first model call
+
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-06, WO-12, WO-14, WO-15 · **Risk:** `privacy`, `safety`, `external_service`, `rls`, `migration` · **Size:** M
+
+No model hears a client's words until the client's model restriction is on record and the configured provider can honour it. The portal is the first system to see client material, before the Software Factory asks anything, so this rule cannot wait for the handover. A client may forbid models hosted in China, or require that their material is processed only inside the EU or inside a contained environment. The Claude API's own inference geography offers only `us` and `global` (Anthropic's data-residency documentation), so a client who requires EU-only or contained processing cannot be served by the default provider at all, and must be refused before the interview starts, not discovered after.
+
+- **The restriction values match the factory's.** `none`, `no_china`, `contained`, and `eu_only` (recorded as contained with region EU), the same set the Software Factory's onboarding asks (F-69 AC-2), so the handover can carry the answer unchanged.
+- **One door.** The check sits in the model call wrapper every purpose already goes through (`backend/app/llm/calls.py` and `backend/app/llm/streaming.py`), next to the spend guard, so no purpose and no later order can bypass it.
+- **It follows the interview it guards.** The refusal is an answer of WO-14's session route and is shown on WO-15's interview screen, so both are merged first. No real client reaches either before WO-34, which depends on this order.
+
+**Read first (official documentation):** Anthropic (platform.claude.com): data residency (`inference_geo`, the workspace's allowed and default inference geographies, and what the response's `usage.inference_geo` reports)
+
+**Acceptance criteria** (contract tests in `backend/tests/test_wo48.py` (`test_ac_1` …); command checks run from the repository root; manual checks are owner steps below):
+
+- AC-1 A project records its client's model restriction (`none`, `no_china`, `contained` or `eu_only`), unset by default, set and changed only by an organisation owner through the admin API; every change stores who made it, when, and the previous value, and a client can read their project's restriction but never set it.
+- AC-2 Every model call for a project is refused before any request is sent, with the typed error `LLMRestrictionUnmetError` and an `ai_calls` row with outcome `restriction_unmet` and no content, when the project's restriction is unset or the configured provider and inference geography cannot honour it. A call with no project is refused the same way unless its purpose is on a closed list of project-free purposes, which is empty in this order.
+- AC-3 Which provider and inference geography honours which restriction is one table in `backend/app/llm/`: the `anthropic` provider with `inference_geo` `us` or `global` honours `none` and `no_china`, and nothing honours `contained` or `eu_only` until an in-region provider is added to it. The request pins `inference_geo` from settings, and a response whose `usage.inference_geo` is outside that table's allowed set for the project is discarded (nothing parsed, stored or streamed) and the call fails with the same typed error.
+- AC-4 The interview cannot start without an honoured restriction: starting or resuming a session (`POST /api/v1/projects/{id}/sessions`) answers 409 `model_restriction_unmet`, and the admin project endpoint carries the reason. A queued job for such a project (extraction, document grounding) fails with the same reason and is not retried.
+- AC-5 *(manual check)* The Anthropic workspace's allowed inference geographies are set to exactly the geographies the table in AC-3 lists, so a request outside them is refused by the provider as well as by the portal.
+- AC-6 The screens say why nothing starts: when the session route answers 409 `model_restriction_unmet`, the interview screen shows the client a plain message that the organisation will be in touch, and the admin project view names the reason. *(check: `cd frontend && node --import tsx --test tests/wo48_restriction.test.ts`)*
+
+**Scope:** `backend/app/llm/**`, `backend/app/projects/**`, `backend/app/api/v1/admin_projects.py`, `backend/app/api/v1/projects.py`, `backend/app/api/v1/sessions.py`, `backend/app/interview/**`, `backend/app/jobs/**`, `backend/app/models/tenants.py`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/app/core/rls/**`, `backend/app/core/config.py`, `backend/alembic/**`, `backend/tests/**`, `frontend/src/app/admin/**`, `frontend/src/app/p/**`, `frontend/src/components/admin/**`, `frontend/src/components/interview/**`, `frontend/src/i18n/**`, `frontend/tests/**`, `backend/.env.example`, `README.md`
+
+**Out of scope:**
+
+- No in-region provider: adding one (for example a model hosted in an EU region) is its own order, decided by the owner, and only then does `contained` or `eu_only` become servable.
+- The handover package carrying the restriction to the factory belongs to WO-25.
+- No legal assessment of any provider's terms: the owner makes that.
+
+Owner steps (not buildable by a session):
+
+1. *(a manual check above)* Set the Anthropic workspace's allowed inference geographies to exactly the geographies the table in AC-3 lists, and record the setting.
+
+### WO-49 — Claude on Amazon Bedrock in the EU as a second provider
+
+**Kind:** build · **Milestone:** M1 · **Depends on:** WO-12, WO-48 · **Risk:** `external_service`, `privacy`, `new_dependency` · **Size:** M
+
+The provider that lets the portal serve a client whose model restriction is `eu_only`. WO-48 refuses such a client because the Claude API's own inference geography offers only `us` and `global`. Claude on Amazon Bedrock, called through an EU geographic inference profile (`eu.` model ids) or a single-Region profile in an EU Region, keeps processing inside EU Regions (AWS's geographic cross-Region inference documentation). It is the same model family the portal already runs, so prompts and evaluations carry over. Build it when the first EU-only client is close; M1's release does not wait for it.
+
+- **The endpoint is `bedrock-runtime`.** It is called through the SDK's `AnthropicBedrock` client. AWS recommends it for new applications, it is where the `eu.` inference profiles are offered, and AWS's model card for Claude Opus 5.5 lists response streaming, explicit prompt caching and structured outputs as supported on it. Bedrock's other endpoint, `bedrock-mantle` (`AnthropicBedrockMantle`), offers Claude Opus 5.5 in no EU Region. Both were read on 2026-12-23. The session that builds this order reads them again, records the choice as an ADR in `DECISIONS.md`, and stops and asks if the documentation has changed.
+- **The region is pinned, not reported.** Neither Bedrock page says a response reports where inference ran, so EU processing rests on the pinned Region and model ids, checked at boot, and on AWS's documented routing, not on a per-response check like WO-48's `usage.inference_geo`.
+- **An `eu-` Region name does not mean the EU.** `eu-west-2` is London and `eu-central-2` is Zurich. AWS's model card for Claude Opus 5.5 lists where an `eu.` profile may process a request, by the Region it is sent from: from London or Zurich that includes London or Zurich itself, and from the six Regions in AC-2 only those six. The list in AC-2 names the EU Regions one by one for that reason; a prefix check is not enough.
+- **Regional endpoints cost more.** Anthropic's Bedrock page states a 10 percent premium for regional over global endpoints, and the spend guard counts it.
+- **This provider covers EU processing, not EU ownership.** AWS is a US company. A client who requires no US provider at all is not served by this order: they stay refused under `contained` until a separate decision adds such a provider.
+
+**Read first (official documentation):** Anthropic (platform.claude.com): Claude on Amazon Bedrock (`bedrock-runtime`), and Claude in Amazon Bedrock (`bedrock-mantle`) for the comparison · AWS (docs.aws.amazon.com): Amazon Bedrock inference endpoints, the model card of each Claude model used, geographic cross-Region inference, inference profiles, model access, and the Regions where each Claude model is offered
+
+**Acceptance criteria** (contract tests in `backend/tests/test_wo49.py` (`test_ac_1` …); manual checks are owner steps below):
+
+- AC-1 A `bedrock` provider implements the existing `LLMClient` protocol through the official Anthropic Python SDK's `AnthropicBedrock` client on the `bedrock-runtime` endpoint, for every purpose in the registry; boot refuses when a purpose needs a feature that endpoint does not support, naming the purpose and the feature.
+- AC-2 The AWS Region and every purpose's model id come from settings, and boot refuses unless the Region is one of `eu-central-1`, `eu-north-1`, `eu-south-1`, `eu-south-2`, `eu-west-1` and `eu-west-3` and every model id is an `eu.` geographic inference profile or a single-Region profile in that Region; a `global.` or `us.` id, `eu-west-2` (London), `eu-central-2` (Zurich), or any other Region, is refused, one test each. AWS credentials keep their own variable names, are read only by the provider, and never reach a log line, an error message or an `ai_calls` row.
+- AC-3 WO-48's restriction table gains the row: `bedrock` with an EU Region and EU model ids honours `none`, `no_china` and `eu_only`; `contained` stays unhonoured. Each `ai_calls` row for the provider records the provider, the Region and the model id, and the pricing table carries the provider's regional prices, premium included, so WO-12's spend guards hold.
+- AC-4 The provider is chosen per project: a call for a project whose restriction only the EU provider honours goes to it, every other project keeps the default provider, and with no EU provider configured WO-48's refusal stands unchanged. A test drives one project of each kind in the same process.
+- AC-5 The tests are hermetic: recorded Bedrock-shaped responses with the transport stubbed, one test each for success, structured output, refusal, malformed output, throttling then success, and an access-denied error; a live smoke test behind `PORTAL_RUN_BEDROCK_SMOKE=1` is skipped by default and never runs in CI.
+- AC-6 *(manual check)* In the chosen EU Region the owner enables access to the chosen Claude models, confirms that the `eu.` (or single-Region) model ids exist for each one, runs the live smoke test once per purpose and records the Region, the model ids and the cost, and adds AWS to the sub-processor register with the terms that cover client data.
+
+**Scope:** `backend/app/llm/**`, `backend/app/core/config.py`, `backend/app/models/ai_calls.py`, `backend/app/models/__init__.py`, `backend/alembic/**`, `backend/tests/**`, `backend/requirements*`, `backend/.env.example`, `legal/**`, `README.md`, `DECISIONS.md`
+
+**Dependencies added:** `pypi:boto3`
+
+**Out of scope:**
+
+- No Vertex AI, Mistral or self-hosted model: each would be its own order, decided by the owner.
+- No provider that serves `contained`; that needs a decision on what a client means by it.
+- The Software Factory's own EU path is its work order F-120, not this one.
+
+Owner steps (not buildable by a session):
+
+1. *(a manual check above)* In the chosen EU Region, enable access to the chosen Claude models, confirm the `eu.` or single-Region model ids exist for each, run the live smoke test once per purpose and record the Region, model ids and cost, and add AWS to the sub-processor register with the terms that cover client data.
 
 ---
 
