@@ -59,7 +59,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.audit.recorder import record_event
+from app.audit.recorder import record
 from app.auth.dependencies import VerifiedSubject
 from app.core import ratelimit
 from app.core.config import Settings, get_settings
@@ -527,10 +527,11 @@ def _perform_acceptance(
                         role=invitation.role,
                         status="active",
                     ))
-                record_event(
+                record(
                     session,
                     organisation_id=invitation.organisation_id,
                     project_id=invitation.project_id,
+                    actor_type="client",
                     actor_user_id=subject,
                     action="invitation.accepted",
                     object_type="invitation",

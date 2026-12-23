@@ -320,6 +320,7 @@ def _invitation_model() -> type | None:
 
 def _purge_world(world: _World) -> None:
     """Delete everything the world seeded, and prove nothing remains."""
+    from audit_scratch import purge_audit_events
     from sqlalchemy import delete
 
     from app.core import database
@@ -333,9 +334,9 @@ def _purge_world(world: _World) -> None:
     )
 
     invitation = _invitation_model()
+    purge_audit_events(delete(AuditEvent).where(
+        AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
     with database.SessionLocal() as session:
-        session.execute(delete(AuditEvent).where(
-            AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
         if invitation is not None:
             session.execute(delete(invitation).where(
                 invitation.organisation_id.in_(
@@ -522,11 +523,12 @@ def test_ac_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
     def _drop_cli_organisations(target: set[uuid.UUID]) -> None:
         """Delete the organisations a CLI block created, and theirs only."""
+        from audit_scratch import purge_audit_events
         from sqlalchemy import delete
 
+        purge_audit_events(delete(AuditEvent).where(
+            AuditEvent.organisation_id.in_(target)))
         with database.SessionLocal() as session:
-            session.execute(delete(AuditEvent).where(
-                AuditEvent.organisation_id.in_(target)))
             session.execute(delete(OrgMember).where(
                 OrgMember.organisation_id.in_(target)))
             session.execute(delete(Organisation).where(
@@ -922,11 +924,13 @@ def test_ac_1_bootstrap_race_postgres(tmp_path: Path) -> None:
                 assert len(events) == 1, (
                     "the idempotent loser of the race wrote an event too")
         finally:
+            from audit_scratch import purge_audit_events
+
+            purge_audit_events(delete(AuditEvent).where(
+                AuditEvent.organisation_id.in_(
+                    select(Organisation.id).where(
+                        Organisation.name == name))))
             with database.SessionLocal() as session:
-                session.execute(delete(AuditEvent).where(
-                    AuditEvent.organisation_id.in_(
-                        select(Organisation.id).where(
-                            Organisation.name == name))))
                 session.execute(delete(OrgMember).where(
                     OrgMember.user_id == owner))
                 session.execute(delete(Organisation).where(
@@ -1255,7 +1259,7 @@ def test_ac_2(
             """Fail the write exactly where the audit insert belongs."""
             raise RuntimeError("audit insert unavailable")
 
-        monkeypatch.setattr(admin_clients, "record_event", _broken_audit)
+        monkeypatch.setattr(admin_clients, "record", _broken_audit)
         rows_before = len(_audit_rows())
         response = client.post(
             "/api/v1/admin/clients", headers=_auth(tokens[world.analyst_a]),
@@ -1580,14 +1584,17 @@ def _project_in_status(
     try:
         yield project_id
     finally:
-        with database.SessionLocal() as session:
-            # every event that references the project — by its project
-            # column (invitation events name the invitation as their
-            # object) or by its object id alone
-            session.execute(delete(AuditEvent).where(
-                AuditEvent.project_id == project_id))
-            session.execute(delete(AuditEvent).where(
+        from audit_scratch import purge_audit_events
+
+        # every event that references the project — by its project
+        # column (invitation events name the invitation as their
+        # object) or by its object id alone
+        purge_audit_events(
+            delete(AuditEvent).where(
+                AuditEvent.project_id == project_id),
+            delete(AuditEvent).where(
                 AuditEvent.object_id == str(project_id)))
+        with database.SessionLocal() as session:
             # invitations reference the project through the composite
             # same-organisation key, so they go first
             if invitation is not None:

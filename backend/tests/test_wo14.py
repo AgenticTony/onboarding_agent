@@ -4777,10 +4777,10 @@ def _update_project_member_status(
 def test_migration_0009_cycle_postgres() -> None:
     """The 0009 migration: applied alone it fails both tables closed.
 
-    From head, one downgrade removes both interview tables cleanly —
-    policies, grants, indexes, tables — and the upgrade restores them
-    with the policies live. There is exactly one head, and
-    ``alembic check`` holds on the Postgres leg.
+    From head, a downgrade to 0008 removes both interview tables
+    cleanly — policies, grants, indexes, tables — and the upgrade
+    restores them with the policies live. There is exactly one head,
+    and ``alembic check`` holds on the Postgres leg.
     """
     if not the_bootstrap.IS_POSTGRES:
         pytest.skip("the Postgres leg proves the migration cycle")
@@ -4794,7 +4794,8 @@ def test_migration_0009_cycle_postgres() -> None:
     heads = ScriptDirectory.from_config(config).get_heads()
     assert len(heads) == 1, f"alembic has more than one head: {heads}"
 
-    command.downgrade(config, "-1")
+    # 0009's own downgrade, whatever revisions sit above it now
+    command.downgrade(config, "0008")
     with database.SessionLocal() as session:
         present = session.execute(text_cls(
             "SELECT count(*) FROM pg_class c JOIN pg_namespace n"

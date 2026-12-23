@@ -31,7 +31,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.audit.recorder import record_event
+from app.audit.recorder import record
 from app.core.config import Settings, SettingsError
 from app.core.database import SessionLocal
 from app.integrations import supabase_admin
@@ -213,13 +213,14 @@ def bootstrap_owner(
             status="active",
         ))
         session.flush()
-        record_event(
+        record(
             session,
             organisation_id=organisation.id,
+            actor_type="system",
+            actor_user_id=None,
             action="organisation.bootstrapped",
             object_type="organisation",
             object_id=str(organisation.id),
-            actor_user_id=None,
             details={"owner_user_id": str(user_id)},
         )
         session.commit()

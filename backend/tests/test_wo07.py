@@ -323,6 +323,12 @@ def _purge_world(world: _World) -> None:
         AuditEvent, _maybe_model("Consent"), Invitation, ProjectMember,
         Project, Client, OrgMember,
     ]
+    from audit_scratch import purge_audit_events
+
+    purge_audit_events(delete(AuditEvent).where(
+        AuditEvent.organisation_id.in_((world.org_a, world.org_b))))
+    models_with_org = [
+        model for model in models_with_org if model is not AuditEvent]
     with database.SessionLocal() as session:
         for model in models_with_org:
             if model is None:
