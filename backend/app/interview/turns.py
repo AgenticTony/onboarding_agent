@@ -15,14 +15,14 @@ This module owns everything between the route and the model door:
   what to ask; the model only phrases it (``ARCHITECTURE.md`` §5).
 * :func:`run_turn_reply` — the streamed half: one call through the
   streamed door, the reply's pieces handed to a sink as the provider
-  yields them, and — when the stream completed — the extraction job
-  offered before the assistant message is committed, with exactly one
-  terminal event on every exit. The route commits the client's
-  message before the provider is called, so the job's turn always
-  holds the words the extraction quotes: a death between the two
-  writes loses the reply's phrasing from the transcript, never the
-  extraction. A persistence failure is its own typed, logged,
-  non-retryable outcome.
+  yields them, and — when the stream completed — the assistant message
+  and its extraction job committed in one transaction, with exactly one
+  terminal event on every exit. Both rows exist or neither does, and no
+  worker can claim the job before the message is visible: there is no
+  gap between the two writes for a worker or a death to fall into. A
+  failed model call, typed or not, and a failed write are each logged
+  once — the error's class and the ids alone — and are their own typed,
+  non-retryable outcomes.
 * :func:`mark_project_in_progress` — the one legal status move a first
   stored client message makes (``invited`` to ``in_progress``, through
   the closed table), on the service path because a project member
@@ -39,12 +39,14 @@ from __future__ import annotations
 
 import json
 import logging
+import traceback
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import Update, select
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
@@ -84,6 +86,39 @@ INTERVIEW_REPLY_PROMPT_VERSION = "interview_reply_v1"
 _KNOWN_FRAMEWORKS = {
     framework_v1.FRAMEWORK_VERSION: framework_v1.FRAMEWORK_V1,
 }
+
+#: The ``app`` package's own directory — a frame of this application's
+#: code is exactly one whose file lies under it. The place is prefixed
+#: with ``app/`` so it reads ``app/llm/streaming.py``: the application's
+#: code, never a test, a library or a deployment directory.
+_APP_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _raised_in(error: BaseException) -> str:
+    """Return where *error* was raised, in this application's code.
+
+    The innermost frame of the traceback whose file lies in this
+    application's package — not the frame the exception was raised in,
+    when libraries sit under it: an SDK's frames name the SDK, and what
+    an operator needs is the last line of this application's code that
+    ran before them. The path is relative to the package, so no
+    deployment directory is named; nothing of the frame's locals, its
+    arguments or the exception's message is read.
+
+    Args:
+        error: The exception that escaped the model call.
+
+    Returns:
+        ``"<file>:<line> in <function>"``, or ``"unknown"`` when no
+        frame of this application is on the traceback.
+    """
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        file = Path(frame.filename).resolve()
+        if file.is_relative_to(_APP_ROOT):
+            return (f"app/{file.relative_to(_APP_ROOT)}:{frame.lineno}"
+                    f" in {frame.name}")
+    return "unknown"
+
 
 #: What a turn's runner reports to its sink: a token piece, the final
 #: result, or the typed failure the door raised.
@@ -305,12 +340,14 @@ def plan_reply(
 
 
 class TurnPersistenceError(RuntimeError):
-    """A completed reply could not be fully persisted (WO-14 round 1).
+    """A completed reply could not be persisted (WO-14 round 1).
 
-    The model finished; a write after it — the extraction job's offer
-    or the assistant message's commit — failed. Not the model's
+    The model finished and the one write after it failed: the assistant
+    message's insert, the extraction job's, or the commit that would
+    have made both durable. They are one transaction, so nothing of the
+    reply is stored — no assistant message and no job. Not the model's
     failure, never retryable by waiting, and always paired with a log
-    line that carries classes and ids only, never content.
+    line that carries the error's class and the ids only, never content.
     """
 
 
@@ -322,7 +359,8 @@ class TurnUnexpectedError(RuntimeError):
     error. Nothing was stored, so a retry costs nothing but hope, but
     the failure is still not the model's and is never reported as
     retryable: the client sees its own non-retryable code and the log
-    line carries the error's class and the ids alone.
+    line carries the error's class, the ids and the place in this
+    application's code where it was raised — never its message.
     """
 
 
@@ -344,25 +382,36 @@ def run_turn_reply(
     the sink as it arrives. **Every exit delivers exactly one terminal
     event** — the model's typed failure, an unexpected failure, a
     persistence failure, or the result — so a reader never waits on a
-    runner that has already died. When the door raised a typed
-    failure, nothing is stored and the sink hears the error: no
-    partial assistant message exists. When it raised anything else —
-    an unmapped provider exception, a programming error — the sink
-    hears the non-retryable :class:`TurnUnexpectedError` and nothing
-    is stored either.
+    runner that has already died. When the door raised a typed failure
+    — a refusal of the door before the provider was called, or the
+    provider's own failure — nothing is stored and the sink hears the
+    error: no partial assistant message exists. When it raised anything
+    else — an unmapped provider exception, a programming error — the
+    sink hears the non-retryable :class:`TurnUnexpectedError` and
+    nothing is stored either.
 
-    When the stream completed, the extraction job is offered **before**
-    the assistant message is committed. The client's message was
-    committed by the route before the provider was called, so the
-    job's turn always holds the words the extraction quotes: a death
-    between the two writes loses the reply's phrasing from the
-    transcript — the client watched it stream — and never the
-    extraction. A persistence failure is its own non-retryable
+    Each failed model call is logged once, with the error's class, the
+    session id and the turn and nothing else: the exception's message
+    can carry what a client wrote or what the provider said, and a
+    traceback would carry the message. A typed failure is a WARNING. An
+    untyped failure is an ERROR that also names where it was raised —
+    the file and function of the innermost frame of this application's
+    code — because a failure no typed outcome names is repaired by
+    mapping it, and the place is where the mapping is missing.
+
+    When the stream completed, the assistant message and its
+    extraction job are committed in **one transaction**
+    (:func:`_commit_reply_and_job`): both rows exist or neither does,
+    and a worker can never claim the job before the message is visible.
+    The client's message was committed by the route before the provider
+    was called. A failed write — either row's insert, the flush or the
+    commit — stores nothing of the reply and is the non-retryable
     :class:`TurnPersistenceError`, logged with the error's class and
-    the ids alone; the assistant message is still stored when only
-    the offer failed, because the transcript is true whatever the
-    queue did. Either way the runner finishes on its own; a client
-    who stopped reading changes nothing here.
+    the ids alone: a driver error's text carries the statement and its
+    parameters, the reply's text among them. The gate's seat is free by
+    then — the door released it before it returned. Either way the
+    runner finishes on its own; a client who stopped reading changes
+    nothing here.
 
     Args:
         organisation_id: The organisation whose project is answered.
@@ -388,47 +437,44 @@ def run_turn_reply(
             project_id=project_id,
         )
     except LLMError as error:
+        # a refusal of the door or a failure of the provider, typed: one
+        # line with the class and the ids. Never the message and never a
+        # traceback — either can carry what a client wrote or what the
+        # provider said
+        logger.warning(
+            "the turn's model call failed: session_id=%s turn=%d"
+            " error=%s",
+            session_id, turn, type(error).__name__)
         sink(("error", error))
         return
     except Exception as error:
+        # not one of the typed failures: where it was raised in this
+        # application's code is what tells an operator what is missing
         logger.error(
             "the turn's model call failed untyped: session_id=%s"
-            " turn=%d error=%s",
-            session_id, turn, type(error).__name__)
+            " turn=%d error=%s at=%s",
+            session_id, turn, type(error).__name__, _raised_in(error))
         sink(("error", TurnUnexpectedError(
             "the turn failed in a way no typed outcome names")))
         return
 
-    # the job first: its turn already holds the client's committed
-    # words, so the extraction survives anything that happens next
-    offer_failed = False
+    # the door has returned and released its seat: nothing below holds
+    # one, and no model call happens while the write's transaction is open
     try:
-        _offer_extraction_job(
-            organisation_id=organisation_id, project_id=project_id,
-            session_id=session_id, turn=turn)
-    except Exception as error:
-        offer_failed = True
-        logger.error(
-            "turn extraction job could not be offered:"
-            " session_id=%s turn=%d error=%s",
-            session_id, turn, type(error).__name__)
-
-    try:
-        message_id = _store_assistant_reply(
+        message_id = _commit_reply_and_job(
             organisation_id=organisation_id, project_id=project_id,
             session_id=session_id, turn=turn, result=result,
             targeted_slots=targeted_slots)
     except Exception as error:
+        # a driver error's text carries the statement and its
+        # parameters — the reply's text among them — so the class alone
+        # is logged
         logger.error(
             "turn reply could not be stored: session_id=%s turn=%d"
             " error=%s",
             session_id, turn, type(error).__name__)
         sink(("error", TurnPersistenceError(
             "the reply completed but could not be stored")))
-        return
-    if offer_failed:
-        sink(("error", TurnPersistenceError(
-            "the reply was stored but its extraction job was not")))
         return
     sink(("result", TurnReply(result=result, message_id=message_id)))
 
@@ -476,11 +522,26 @@ def _project_status_update(
     ).values(status="in_progress")
 
 
-def _store_assistant_reply(
+def _commit_reply_and_job(
         *, organisation_id: uuid.UUID, project_id: uuid.UUID,
         session_id: uuid.UUID, turn: int, result: LLMResult,
         targeted_slots: tuple[str, ...]) -> uuid.UUID:
-    """Commit the assistant message of one completed turn.
+    """Commit the assistant message and its extraction job as one write.
+
+    One service-path session, one transaction, framed the way the
+    SQLAlchemy Session documentation frames a commit: the reply's row is
+    written and flushed, the job's row is offered into the same
+    transaction, and the block commits — or, when anything inside it
+    fails, rolls the whole transaction back before the failure
+    propagates. So both rows exist or neither does, and no worker can
+    claim the job before the message is visible to every reader; there
+    is no second write for a death to fall between. The reply's row goes
+    first on purpose: when the job's insert is refused, the refusal is
+    then seen to undo a row the database had already taken.
+
+    No model call happens while the transaction is open. The door has
+    returned, and its seat is free, before this is called; the
+    transaction is the last thing the turn does.
 
     Args:
         organisation_id: The organisation whose project is answered.
@@ -493,25 +554,70 @@ def _store_assistant_reply(
 
     Returns:
         The stored message's id.
+
+    Raises:
+        sqlalchemy.exc.SQLAlchemyError: The write failed — a refused
+            insert, the flush or the commit — and nothing is stored. The
+            error's message carries the statement and its parameters,
+            the reply's text among them: log its class, never its text.
     """
-    assert result.text is not None  # the door's structural guard held
     message_id = uuid.uuid4()
-    with SessionLocal() as session:
-        session.add(Message(
-            id=message_id, organisation_id=organisation_id,
-            project_id=project_id, session_id=session_id, turn=turn,
-            role="assistant", sender_user_id=None, text=result.text,
-            targeted_slots=json.dumps(list(targeted_slots))))
-        session.commit()
+    with SessionLocal() as session, session.begin():
+        _store_assistant_reply(
+            session, message_id=message_id,
+            organisation_id=organisation_id, project_id=project_id,
+            session_id=session_id, turn=turn, result=result,
+            targeted_slots=targeted_slots)
+        _offer_extraction_job(
+            session, organisation_id=organisation_id,
+            project_id=project_id, session_id=session_id, turn=turn)
     return message_id
 
 
-def _offer_extraction_job(
-        *, organisation_id: uuid.UUID, project_id: uuid.UUID,
-        session_id: uuid.UUID, turn: int) -> None:
-    """Offer the turn's extraction job under the seam's key.
+def _store_assistant_reply(
+        session: Session, *, message_id: uuid.UUID,
+        organisation_id: uuid.UUID, project_id: uuid.UUID,
+        session_id: uuid.UUID, turn: int, result: LLMResult,
+        targeted_slots: tuple[str, ...]) -> None:
+    """Write the assistant message of one completed turn into *session*.
+
+    The row is flushed — its insert is sent — before this returns, so a
+    refusal of the reply's own row surfaces here, inside the caller's
+    transaction, and not at the caller's commit. Nothing is committed
+    here: the caller's transaction decides.
 
     Args:
+        session: The caller's session, its transaction open.
+        message_id: The id the stored message takes.
+        organisation_id: The organisation whose project is answered.
+        project_id: The project whose session is answered.
+        session_id: The session the turn belongs to.
+        turn: The turn's number.
+        result: The door's validated result; its text is the reply.
+        targeted_slots: The planner's slots for this turn, recorded as
+            the next turn's ``recent_slots`` input.
+    """
+    assert result.text is not None  # the door's structural guard held
+    session.add(Message(
+        id=message_id, organisation_id=organisation_id,
+        project_id=project_id, session_id=session_id, turn=turn,
+        role="assistant", sender_user_id=None, text=result.text,
+        targeted_slots=json.dumps(list(targeted_slots))))
+    session.flush()
+
+
+def _offer_extraction_job(
+        session: Session, *, organisation_id: uuid.UUID,
+        project_id: uuid.UUID, session_id: uuid.UUID, turn: int) -> None:
+    """Offer the turn's extraction job into *session*'s transaction.
+
+    The offer joins the caller's transaction: it writes the job's row
+    there, flushed, and commits nothing. A refused insert raises from
+    here and is the caller's to handle — the caller's rollback takes the
+    reply's row with it.
+
+    Args:
+        session: The caller's session, its transaction open.
         organisation_id: The organisation that owns the turn.
         project_id: The project the turn belongs to.
         session_id: The session the turn belongs to.
@@ -523,6 +629,7 @@ def _offer_extraction_job(
         organisation_id=organisation_id,
         project_id=project_id,
         payload={"session_id": str(session_id), "turn": turn},
+        session=session,
     )
 
 

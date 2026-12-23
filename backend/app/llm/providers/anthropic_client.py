@@ -3,7 +3,9 @@
 One call is one ``messages.create`` request. The purpose's pin decides
 the model, ``max_tokens``, the effort level and — for a structured
 purpose — the output schema; the rendered prompt text is the single user
-message, unmodified. No tools, no agent loop, no streaming.
+message, unmodified. No tools and no agent loop. :meth:`complete`
+makes that request buffered; :meth:`stream` (WO-14) makes the same
+request streamed.
 
 Decisions, each read from the current documentation on 2026-12-14:
 
@@ -284,9 +286,12 @@ class AnthropicLLMClient:
         stop reason and model) is read after the stream ends. Errors
         are typed exactly as the buffered call's are; an error event
         the provider sends mid-stream surfaces as
-        :class:`anthropic.APIStatusError` from the iterator and is
-        mapped like any other HTTP error. No retry of our own: a
-        stream that already yielded cannot be replayed.
+        :class:`anthropic.APIStatusError` while the body is read —
+        carrying the stream's own 200 for its status, not an error
+        status — and is mapped like any other HTTP error, to
+        :class:`LLMProviderError`. The SDK retries nothing once the
+        stream has begun, and neither does this client: a stream that
+        already yielded cannot be replayed.
 
         Args:
             purpose: The purpose from the closed registry, or its
