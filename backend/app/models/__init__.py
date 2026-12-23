@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.models.ai_calls import AICall
 from app.models.base import Base, TenantBase, TimestampMixin, utcnow
 from app.models.consents import Consent
+from app.models.documents import Document
 from app.models.findings import Finding, FindingRequirement
 from app.models.interview import DiscoverySession, Message
 from app.models.invitations import Invitation
@@ -37,6 +38,7 @@ __all__ = [
     "Client",
     "Consent",
     "DiscoverySession",
+    "Document",
     "Finding",
     "FindingRequirement",
     "Invitation",

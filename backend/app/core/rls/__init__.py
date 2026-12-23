@@ -42,6 +42,12 @@ member reads and writes sessions and reads messages, a project member
 reads their own project's session and messages, pauses the session
 through the column-freezing trigger, and inserts their own client
 message alone.
+project member holds nothing on it at all. The document module
+(WO-16) owns ``documents``: organisation members read and the
+working roles write, a project member reads their own project's
+documents and inserts their own uploads, and no project-member
+update or delete policy exists at all — a client can never change a
+document's status or key.
 """
 
 from __future__ import annotations
@@ -54,6 +60,7 @@ from app.core.rls import (
     ai_call_policies,
     consents_policies,
     discovery_policies,
+    document_policies,
     finding_link_policies,
     foundation,
     interview_policies,
@@ -100,7 +107,7 @@ class PolicyModule(Protocol):
 RLS_MODULES: tuple[PolicyModule, ...] = (
     foundation, member_policies, discovery_policies, invitation_policies,
     consents_policies, ratelimit_policies, ai_call_policies, job_policies,
-    finding_link_policies, interview_policies,
+    finding_link_policies, interview_policies, document_policies,
 )
 
 

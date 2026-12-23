@@ -2545,8 +2545,8 @@ def test_ac_5_export(tmp_path: Path) -> None:
 def test_migration_0010_cycle_postgres() -> None:
     """The 0010 migration: the columns and the guard, both ways.
 
-    From head, one downgrade removes the guard, the rule and the
-    columns cleanly; the upgrade restores them with the grants exact.
+    From head, a downgrade to 0009 removes the guard, the rule and
+    the columns cleanly; the upgrade restores them with the grants exact.
     A row that predates the migration takes the columns as NULLs —
     the record is never rewritten with a guess. A fresh database has
     the guard from the first revision, because every revision applies
@@ -2596,8 +2596,9 @@ def test_migration_0010_cycle_postgres() -> None:
         assert _columns_present() and _guard_present() and guard_armed()
         _grants_exact()
 
-        # one downgrade: the guard, the rule and the columns go
-        command.downgrade(config, "-1")
+        # 0010's own downgrade, whatever revisions sit above it now:
+        # the guard, the rule and the columns go
+        command.downgrade(config, "0009")
         assert not _columns_present(), "the columns survived the downgrade"
         assert not _guard_present(), "the guard survived the downgrade"
 
